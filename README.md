@@ -16,6 +16,12 @@ hole and many more. You can also make your own from text and emojis, or use your
 Setup is not code-signed, so Windows may say "Windows protected your PC". Choose *More info*, then *Run anyway*.
 You can compare the file with the checksum in SHA256SUMS.txt first.
 
+If it says "An Application Control policy has blocked this file" (in Czech "Zásada řízení aplikací zablokovala tento
+soubor"), the app cannot run on that PC for now. Usually this is Smart App Control in Windows 11, which blocks unsigned
+apps that are not well known and has no exception for a single app; on a work or school PC it can be a rule set by the
+administrator. The portable version will probably be blocked too. Please don't turn off your protection just for a
+wallpaper. If Setup stopped with this message, you can remove what it copied in Settings > Apps > Live Wallpaper.
+
 The Microsoft Edge WebView2 Runtime is required. Windows 11 and up-to-date Windows 10 already have it.
 
 ## Use
