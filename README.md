@@ -1,4 +1,4 @@
-# Live Wallpaper 1.0
+# Live Wallpaper
 
 Animated wallpapers that run behind your desktop icons on Windows 10 and 11 (64-bit).
 
