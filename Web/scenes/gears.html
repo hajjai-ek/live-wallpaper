@@ -1,0 +1,62 @@
+<!DOCTYPE html><meta charset="utf-8"><body><script src="../common.js"></script><script src="../sketch.js"></script><script>
+// A clockwork that shows the real time. The wheels really mesh: each turns as fast as its number of teeth demands.
+const TAU = Math.PI * 2;
+// teeth, the wheel it is driven by, the direction from that wheel, metal, spokes. The first is the seconds wheel.
+const WHEELS = [
+  { n: 60, x: 0, y: .0, m: 0, sp: 6 }, { n: 24, by: 0, d: 2.55, m: 1, sp: 5 }, { n: 72, by: 1, d: 2.95, m: 2, sp: 7 }, { n: 18, by: 2, d: 1.9, m: 0, sp: 4 }, { n: 44, by: 3, d: 2.7, m: 1, sp: 6 },
+  { n: 30, by: 0, d: .45, m: 2, sp: 5 }, { n: 64, by: 5, d: -.15, m: 0, sp: 8 }, { n: 20, by: 6, d: -1.15, m: 1, sp: 4 }, { n: 48, by: 7, d: -.55, m: 2, sp: 6 }, { n: 26, by: 6, d: 1.25, m: 1, sp: 5 }, { n: 36, by: 2, d: -1.9, m: 1, sp: 5 }, { n: 22, by: 0, d: -1.15, m: 2, sp: 4 }, { n: 40, by: 11, d: -.35, m: 0, sp: 6 }, { n: 34, by: 9, d: 2.3, m: 2, sp: 5 }, { n: 28, by: 4, d: -1.0, m: 2, sp: 5 }, { n: 56, by: 14, d: -.55, m: 0, sp: 7 }];
+const METAL = [['#f7dc96', '#c08a36', '#5e3a12'], ['#f0b48a', '#a65e36', '#4a2210'], ['#dfe3e8', '#8d96a1', '#3a4048']];
+let W = 0, Hh = 0, back, dial, u;
+function wheel(g) { // a picture of one wheel, light from the top left is added later so that it does not turn along
+  const R = g.r + u * 1.3, S = Math.ceil(R * 2 + 6);
+  return sheet(S, S, c => {
+    c.translate(S / 2, S / 2); const [hi, mid, lo] = METAL[g.m];
+    const path = o => { c.beginPath(); for (let i = 0; i < g.n; i++) for (const [a, r] of [[-.27, -1.15], [-.14, 1], [.14, 1], [.27, -1.15]]) { const q = (i + a) / g.n * TAU; c.lineTo(Math.cos(q) * (g.r + r * u - o), Math.sin(q) * (g.r + r * u - o)); } c.closePath(); };
+    const rim = g.r - u * 4.2, hub = Math.max(u * 3.2, g.r * .2);
+    path(0); c.moveTo(rim, 0);
+    if (g.n >= 18) for (let i = 0; i < g.sp; i++) { const a = i / g.sp * TAU, b = (i + 1) / g.sp * TAU, w1 = .10 * 6 / g.sp, w2 = .32 * 6 / g.sp; c.moveTo(Math.cos(a + w1) * rim, Math.sin(a + w1) * rim); c.arc(0, 0, rim, a + w1, b - w1); c.arc(0, 0, hub, b - w2, a + w2, true); c.closePath(); }
+    const gr = c.createRadialGradient(0, 0, 0, 0, 0, g.r); gr.addColorStop(0, hi); gr.addColorStop(.35, mid); gr.addColorStop(.78, mid); gr.addColorStop(.9, hi); gr.addColorStop(1, mid);
+    c.fillStyle = gr; c.fill('evenodd'); c.lineWidth = Math.max(1, u * .28); c.strokeStyle = lo; c.stroke();
+    c.globalAlpha = .22; c.lineWidth = 1; c.strokeStyle = lo; for (let r = g.r - u * 3.8; r < g.r - u * 1.8; r += 3) { c.beginPath(); c.arc(0, 0, r, 0, TAU); c.stroke(); } c.globalAlpha = 1;
+    c.beginPath(); c.arc(0, 0, hub * .62, 0, TAU); c.fillStyle = lo; c.fill(); c.beginPath(); c.arc(0, 0, hub * .5, 0, TAU); c.fillStyle = hi; c.fill(); c.fillStyle = lo; c.fillRect(-hub * .38, -hub * .07, hub * .76, hub * .14);
+  });
+}
+function build(w, h) {
+  W = w; Hh = h; u = h * .0062;                              // u = half a tooth's height; radius = teeth * u * .86
+  for (const g of WHEELS) { g.r = g.n * u * .86; if (g.by === undefined) { g.px = w / 2; g.py = h * .5; } else { const p = WHEELS[g.by], d = p.r + g.r; g.px = p.px + Math.cos(g.d) * d; g.py = p.py + Math.sin(g.d) * d; } g.pic = wheel(g);
+    g.sh = sheet(g.r * 2.5, g.r * 2.5, (c, s) => { c.filter = `blur(${u * 1.6}px)`; c.fillStyle = '#000'; c.beginPath(); c.arc(s / 2, s / 2, g.r, 0, TAU); c.arc(s / 2, s / 2, g.r - u * 4.5, 0, TAU, true); c.fill(); }); }
+  back = sheet(w, h, c => { // dark plate with engraved rings and screws
+    const g = c.createRadialGradient(w / 2, h * .45, 0, w / 2, h * .5, w * .62); g.addColorStop(0, '#3b2c1f'); g.addColorStop(.55, '#1d1510'); g.addColorStop(1, '#090605'); c.fillStyle = g; c.fillRect(0, 0, w, h);
+    c.strokeStyle = 'rgba(255,215,150,.045)'; c.lineWidth = Math.max(1, u * .25); for (let r = u * 6; r < w * .7; r += u * 3) { c.beginPath(); c.arc(w / 2, h / 2, r, 0, TAU); c.stroke(); }
+    for (const [x, y] of [[.04, .07], [.96, .07], [.04, .93], [.96, .93], [.5, .035], [.5, .965]]) { c.fillStyle = '#0a0705'; c.beginPath(); c.arc(w * x + 2, h * y + 3, u * 2.7, 0, TAU); c.fill(); const q = c.createLinearGradient(w * x - u * 2, h * y - u * 2, w * x + u * 2, h * y + u * 2); q.addColorStop(0, '#e6c98c'); q.addColorStop(1, '#5d4220'); c.fillStyle = q; c.beginPath(); c.arc(w * x, h * y, u * 2.4, 0, TAU); c.fill(); c.save(); c.translate(w * x, h * y); c.rotate(x * 7 + y * 3); c.fillStyle = '#2a1a0a'; c.fillRect(-u * 1.9, -u * .3, u * 3.8, u * .6); c.restore(); }
+  });
+  const D = h * .385; // the dial is an open ring, so the works stay visible
+  dial = sheet(D * 2.3, D * 2.3, (c, s) => {
+    c.translate(s / 2, s / 2); const ring = (a, b) => { c.beginPath(); c.arc(0, 0, a, 0, TAU); c.arc(0, 0, b, 0, TAU, true); };
+    c.shadowColor = 'rgba(0,0,0,.8)'; c.shadowBlur = u * 5; c.shadowOffsetY = u * 1.6; const g = c.createLinearGradient(-D, -D, D, D); g.addColorStop(0, '#fff1c4'); g.addColorStop(.4, '#b98a3e'); g.addColorStop(.6, '#7a5320'); g.addColorStop(1, '#e8c377'); c.fillStyle = g; ring(D * 1.05, D * .70); c.fill(); c.shadowColor = 'transparent';
+    c.fillStyle = '#f3e8cf'; ring(D, D * .74); c.fill(); c.strokeStyle = 'rgba(80,45,10,.5)'; c.lineWidth = u * .3; ring(D * .985, D * .925); c.stroke();
+    for (let i = 0; i < 60; i++) { c.save(); c.rotate(i / 60 * TAU); c.fillStyle = '#2a1a0c'; const b = i % 5 === 0; c.fillRect(-(b ? u * .55 : u * .2), -D * .985, b ? u * 1.1 : u * .4, D * .06); c.restore(); }
+    c.font = `600 ${D * .135}px Georgia,serif`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillStyle = '#2a1a0c';
+    ['XII', 'I', 'II', 'III', 'IIII', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI'].forEach((n, i) => { c.save(); c.rotate(i / 12 * TAU); c.translate(0, -D * .83); if (i > 3 && i < 9) c.rotate(Math.PI); c.fillText(n, 0, D * .008); c.restore(); });
+  });
+}
+function hand(c, a, len, w, col) {
+  c.save(); c.translate(W / 2, Hh / 2); c.shadowColor = 'rgba(0,0,0,.65)'; c.shadowBlur = u * 2.5; c.shadowOffsetX = u; c.shadowOffsetY = u * 1.6; c.rotate(a); c.fillStyle = col; c.beginPath();
+  if (w > u * .6) { c.moveTo(-w * .5, len * .16); c.lineTo(w * .5, len * .16); c.lineTo(w * .55, -len * .55); c.lineTo(w * 1.7, -len * .70); c.lineTo(0, -len); c.lineTo(-w * 1.7, -len * .70); c.lineTo(-w * .55, -len * .55); } else { c.rect(-w / 2, -len, w, len * 1.22); c.moveTo(w * 3, len * .22); c.arc(0, len * .22, w * 3, 0, TAU); }
+  c.fill(); c.restore();
+}
+sketch((c, w, h, t) => {
+  if (w !== W || h !== Hh) build(w, h);
+  const d = clock(), ms = d.getMilliseconds() / 1000, tick = Math.min(1, ms / .16), beat = tick < 1 ? tick * tick * (3 - 2 * tick) + .12 * Math.sin(tick * Math.PI) : 1; // each second is a small jerk
+  const s = d.getSeconds() - 1 + beat, m = d.getMinutes() + d.getSeconds() / 60, hr = d.getHours() % 12 + m / 60, all = Math.floor(d / 1000) - 1 + beat; // the wheels count on past 60, so nothing jumps at a full minute
+  c.drawImage(back, 0, 0);
+  WHEELS.forEach((g, i) => { const p = WHEELS[g.by]; // a tooth of one wheel stands in a gap of the next
+    g.a = p ? g.d + Math.PI - Math.PI / g.n + (g.d - p.a) * p.n / g.n : all / 60 * TAU; });
+  const light = (g) => { c.save(); c.globalCompositeOperation = 'soft-light'; const q = c.createLinearGradient(g.px - g.r, g.py - g.r, g.px + g.r, g.py + g.r); q.addColorStop(0, 'rgba(255,255,255,.55)'); q.addColorStop(1, 'rgba(0,0,0,.55)'); c.fillStyle = q; c.beginPath(); c.arc(g.px, g.py, g.r + u, 0, TAU); c.fill(); c.restore(); };
+  for (const g of WHEELS) { c.drawImage(g.sh, g.px - g.sh.width / 2 + u * 1.5, g.py - g.sh.height / 2 + u * 3); }
+  for (const g of WHEELS) { c.save(); c.translate(g.px, g.py); c.rotate(g.a); c.drawImage(g.pic, -g.pic.width / 2, -g.pic.height / 2); c.restore(); light(g); }
+  c.drawImage(dial, w / 2 - dial.width / 2, h / 2 - dial.height / 2);
+  const D = h * .385; hand(c, hr / 12 * TAU, D * .60, u * 2.2, '#15244a'); hand(c, m / 60 * TAU, D * .90, u * 1.7, '#15244a'); hand(c, s / 60 * TAU, D * .95, u * .5, '#c02a1c');
+  c.fillStyle = '#e6c98c'; c.beginPath(); c.arc(w / 2, h / 2, u * 2, 0, TAU); c.fill(); c.fillStyle = '#6b4a1c'; c.beginPath(); c.arc(w / 2, h / 2, u * .8, 0, TAU); c.fill();
+}, { fps: 30 });
+</script></body>

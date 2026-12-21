@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The installer targets .NET Framework 4.8, which every Windows 10 and 11 PC already has,
+       so Setup.exe runs anywhere. The app itself travels inside it as a zip (built by build.ps1 -Package). -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>LiveWallpaperSetup</AssemblyName>
+    <RootNamespace>LiveWallpaperSetup</RootNamespace>
+    <ApplicationIcon>..\app.ico</ApplicationIcon>
+    <ApplicationManifest>setup.manifest</ApplicationManifest>
+    <Version>1.0.0</Version>
+    <Product>Live Wallpaper Setup</Product>
+    <Company>Emil</Company>
+    <AssemblyTitle>Live Wallpaper Setup</AssemblyTitle>
+    <GenerateResourceUsePreserializedResources>true</GenerateResourceUsePreserializedResources>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
+    <Reference Include="Microsoft.CSharp" />
+    <EmbeddedResource Include="..\dist\package.zip" LogicalName="package.zip" />
+    <EmbeddedResource Include="..\app.ico" LogicalName="app.ico" />
+  </ItemGroup>
+</Project>

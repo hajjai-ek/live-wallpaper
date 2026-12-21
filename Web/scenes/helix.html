@@ -1,0 +1,63 @@
+<!DOCTYPE html><meta charset="utf-8"><body><script src="../shader.js"></script><script src="sci.js"></script><script>
+// A DNA double helix in the spirit of the classic "DNA fragment": wide glossy ribbons joined by chunky bars, a gentle
+// bend, sweeping arcs of light on a deep green glow, and a sparkle travelling up the strands. It just turns slowly.
+runShader(SCI + `
+const float R=.46, K=3.3;
+float bend(float y){ return .22*sin(y*.9+iTime*.15)+.08*sin(y*2.1-iTime*.1); }
+vec3 toHelix(vec3 p){
+  p-=vec3(.70,0.,0.); p.xy*=rot(.42); p.x-=bend(p.y); p.yz*=rot(.10);
+  p.xz*=rot(iTime*.22);
+  return p;
+}
+float rbox2(vec2 p,vec2 b,float r){ vec2 q=abs(p)-b+r; return length(max(q,0.))+min(max(q.x,q.y),0.)-r; }
+float rbox3(vec3 p,vec3 b,float r){ vec3 q=abs(p)-b+r; return length(max(q,0.))+min(max(q.x,max(q.y,q.z)),0.)-r; }
+vec2 map(vec3 p){
+  p=toHelix(p);
+  float r=length(p.xz), th=atan(p.z,p.x), s=R/sqrt(1.+K*K*R*R);
+  float e1=mod(th-K*p.y+PI,2.*PI)-PI, e2=mod(th-K*p.y-PI*.78+PI,2.*PI)-PI;
+  float d1=rbox2(vec2(r-R,e1*s),vec2(.030,.105),.028), d2=rbox2(vec2(r-R,e2*s),vec2(.030,.105),.028); // wide flat ribbons
+  float strand=min(d1,d2)*.8;
+  float sp=.30, yi=floor(p.y/sp+.5)*sp, t1=K*yi, t2=t1+PI*.78;
+  vec3 a=vec3(cos(t1),0.,sin(t1))*R*.96+vec3(0,yi,0), b=vec3(cos(t2),0.,sin(t2))*R*.96+vec3(0,yi,0);
+  vec3 m=(a+b)*.5, ax=normalize(b-a); float L=length(b-a)*.5;
+  vec3 q=p-m; vec3 side=normalize(cross(ax,vec3(0,1,0)));
+  vec3 lq=vec3(dot(q,ax),q.y,dot(q,side));
+  float bar=rbox3(lq,vec3(L,.034,.034),.012);                                            // chunky bars
+  vec2 res=strand<bar?vec2(strand,1.):vec2(bar,2.);
+  res.x=max(res.x,abs(p.y)-3.);
+  return res;
+}
+vec3 normal(vec3 p){ vec2 e=vec2(.0015,-.0015); return normalize(e.xyy*map(p+e.xyy).x+e.yyx*map(p+e.yyx).x+e.yxy*map(p+e.yxy).x+e.xxx*map(p+e.xxx).x); }
+vec3 scene(vec2 uv){
+  vec3 accent=vec3(.40,1.,.85);
+  // deep green glow, darker at the bottom
+  float g=smoothstep(-1.,1.2,uv.y*.9-uv.x*.25);
+  vec3 col=mix(vec3(.005,.03,.035),vec3(.02,.30,.19),g);
+  col+=vec3(.05,.25,.22)*exp(-pow(length(uv-vec2(1.,.6)),2.)*1.2)*.6;
+  vec2 f=fract(uv*46.)-.5; col+=accent*smoothstep(.22,.1,length(f))*.035*g;            // dot grid
+  for(int i=0;i<2;i++){ float k=float(i);                                               // big sweeping arcs of light
+    vec2 c=vec2(.2+.7*k,-.1+.3*k), ab=vec2(1.5-.3*k,1.05+.2*k); vec2 q=(uv-c)*rot(.5+.3*k+.03*sin(iTime*.1+k));
+    float d=abs(length(q/ab)-1.)*min(ab.x,ab.y);
+    float along=.5+.5*sin(atan(q.y,q.x)*1.+iTime*.2+k*2.);
+    col+=accent*(exp(-d*d*9000.)*.55+exp(-d*d*300.)*.06)*along; }
+  vec3 ro=vec3(0.,0.,-3.6), rd=normalize(vec3(uv,1.65));
+  float t=2.2, glow=0.; vec2 h; bool hit=false;
+  for(int i=0;i<100;i++){ h=map(ro+rd*t); glow+=exp(-max(h.x,0.)*20.)*.008; if(h.x<.0012){ hit=true; break; } t+=h.x*.8; if(t>5.4) break; }
+  col+=vec3(.35,.85,1.)*glow*1.6;
+  float sweep=mod(iTime*.38,8.)-4.;
+  if(hit){
+    vec3 p=ro+rd*t, n=normal(p), q=toHelix(p), v=-rd;
+    vec3 base=h.y<1.5?vec3(.55,.88,1.):vec3(.45,.80,.95);
+    float fr=pow(1.-max(dot(n,v),0.),2.);
+    vec3 l=normalize(vec3(-.5,.6,-.6)); float dif=max(dot(n,l),0.), sp=pow(max(dot(reflect(-l,n),v),0.),40.);
+    vec3 c=base*(.38+.55*dif)+vec3(.55,.95,1.)*fr*.9+vec3(1.)*sp*.8;                       // pale, glowing, icy
+    c+=vec3(.9,1.,1.)*exp(-pow((q.y-sweep)*3.,2.))*.9;
+    col=mix(col,c,.95*smoothstep(-2.4,-.7,p.y));                                         // fades out at the bottom
+  }
+  // a star-shaped sparkle travelling up with the light
+  vec2 fp=.458*vec2(.70+.913*bend(sweep)+.408*sweep,.913*sweep-.408*bend(sweep)); // where that height of the tilted helix is on the screen
+  vec2 d=uv-fp; float star=exp(-abs(d.x)*90.)*exp(-abs(d.y)*7.)+exp(-abs(d.y)*90.)*exp(-abs(d.x)*7.);
+  col+=vec3(.85,1.,1.)*(star*.55+exp(-dot(d,d)*120.)*.6)*smoothstep(-2.2,-.9,sweep)*smoothstep(2.5,1.7,sweep);
+  return sciTone(col);
+}`, { scale: .6 });
+</script></body>

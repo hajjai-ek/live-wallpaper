@@ -1,0 +1,75 @@
+<!DOCTYPE html><meta charset="utf-8">
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:radial-gradient(120% 100% at 70% 110%,#1b3554 0,#0c1730 42%,#060a18 100%)}
+  canvas{position:fixed;inset:0;width:100vw;height:100vh}
+</style>
+<body><canvas></canvas><script>
+// Drifting points that link up with their neighbours; the mouse gathers them, a click pushes them away.
+const cv = document.querySelector('canvas'), g = cv.getContext('2d');
+const mouse = window.wallpaper?.mouse || { x: -9, y: -9, inside: false };
+if (!window.wallpaper) {
+  addEventListener('mousemove', e => Object.assign(mouse, { x: e.clientX / innerWidth, y: e.clientY / innerHeight, inside: true }));
+  document.addEventListener('mouseleave', () => mouse.inside = false);
+}
+let W, H, pts = [], prev = 0, link;
+function size() {
+  const k = devicePixelRatio * (window.wallpaper?.settings.quality || 1);
+  W = innerWidth; H = innerHeight; cv.width = W * k; cv.height = H * k; g.setTransform(k, 0, 0, k, 0, 0);
+  link = Math.sqrt(W * H) * .115;
+  const n = 150;
+  while (pts.length < n) {
+    const z = .35 + Math.random() * .65, a = Math.random() * 6.283;
+    pts.push({ x: Math.random(), y: Math.random(), z, vx: Math.cos(a) * 9 * z, vy: Math.sin(a) * 9 * z, px: 0, py: 0, warm: Math.random() < .14 });
+  }
+}
+addEventListener('resize', size); addEventListener('wallpapersettings', size); size();
+addEventListener('mousedown', e => {
+  for (const p of pts) {
+    const dx = p.x * W - e.clientX, dy = p.y * H - e.clientY, d = Math.hypot(dx, dy) + 1, f = 260 * Math.exp(-d / (link * 1.4));
+    p.px += dx / d * f; p.py += dy / d * f;
+  }
+});
+requestAnimationFrame(function frame(t) {
+  requestAnimationFrame(frame);
+  const dt = prev ? Math.min(t - prev, 100) / 1000 : 0; prev = t;
+  const mx = mouse.x * W, my = mouse.y * H, reach = link * 1.7, damp = Math.exp(-dt * 1.6);
+  g.clearRect(0, 0, W, H);
+  for (const p of pts) {
+    let x = p.x * W, y = p.y * H;
+    if (mouse.inside) {
+      const dx = mx - x, dy = my - y, d = Math.hypot(dx, dy);
+      if (d < reach && d > link * .45) { p.px += dx / d * 34 * dt; p.py += dy / d * 34 * dt; }
+    }
+    p.px *= damp; p.py *= damp;
+    x += (p.vx + p.px) * dt; y += (p.vy + p.py) * dt;
+    const m = 40; // wrap just outside the screen
+    if (x < -m) x = W + m; else if (x > W + m) x = -m;
+    if (y < -m) y = H + m; else if (y > H + m) y = -m;
+    p.x = x / W; p.y = y / H;
+  }
+  g.lineWidth = 1;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], ax = a.x * W, ay = a.y * H;
+    for (let j = i + 1; j < pts.length; j++) {
+      const b = pts[j], dx = ax - b.x * W, dy = ay - b.y * H, d = Math.hypot(dx, dy);
+      if (d > link) continue;
+      g.strokeStyle = `rgba(140,190,255,${(1 - d / link) * .42 * Math.min(a.z, b.z)})`;
+      g.beginPath(); g.moveTo(ax, ay); g.lineTo(b.x * W, b.y * H); g.stroke();
+    }
+    if (mouse.inside) {
+      const d = Math.hypot(ax - mx, ay - my);
+      if (d < reach) {
+        g.strokeStyle = `rgba(255,214,150,${(1 - d / reach) * .55})`;
+        g.beginPath(); g.moveTo(ax, ay); g.lineTo(mx, my); g.stroke();
+      }
+    }
+  }
+  for (const p of pts) {
+    const x = p.x * W, y = p.y * H, r = 2.6 * p.z;
+    g.fillStyle = p.warm ? 'rgba(255,200,130,.13)' : 'rgba(140,190,255,.12)';
+    g.beginPath(); g.arc(x, y, r * 3.4, 0, 6.283); g.fill();
+    g.fillStyle = p.warm ? '#ffd9a0' : '#d8e8ff';
+    g.beginPath(); g.arc(x, y, r, 0, 6.283); g.fill();
+  }
+});
+</script></body>

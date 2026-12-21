@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Live Wallpaper</title>
+<style>
+  :root { --bg:#11131a; --panel:#181b25; --line:#272b39; --text:#e8eaf2; --dim:#969db3; --accent:#f0bf72 }
+  * { box-sizing: border-box }
+  body { margin:0; height:100vh; display:grid; grid-template-columns:1fr 290px; background:var(--bg); color:var(--text);
+         font:14px/1.45 "Segoe UI Variable Text","Segoe UI",sans-serif; user-select:none; overflow:hidden }
+  main { overflow-y:auto; padding:24px 26px 32px }
+  header { display:flex; align-items:center; gap:10px; margin-bottom:18px }
+  h1 { font-size:21px; font-weight:600; margin:0; flex:1 }
+  h2 { font-size:13px; font-weight:600; color:var(--dim); margin:26px 0 12px }
+  button { font:inherit; color:var(--text); background:#232735; border:1px solid var(--line); border-radius:7px; padding:7px 14px; cursor:pointer }
+  button:hover { background:#2c3142 }
+  button.main { background:var(--accent); border-color:var(--accent); color:#1d1608; font-weight:600 }
+  button.main:hover { background:#f7cd88 }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:2px }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(215px,1fr)); gap:16px }
+  .card { position:relative; padding:0; background:var(--panel); border:1px solid var(--line); border-radius:10px; overflow:hidden; text-align:left; cursor:pointer }
+  .card:hover { border-color:#4a5069 }
+  .card.on { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent) }
+  .pic { aspect-ratio:16/9; background:#0a0c12; position:relative; display:grid; place-items:center; color:var(--dim) }
+  .pic > * { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; border:0; pointer-events:none }
+  .pic span { position:static; width:auto; height:auto; padding:0 14px; text-align:center }
+  .cap { display:flex; gap:8px; padding:9px 12px }
+  .cap b { font-weight:500; flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+  .cap i { font-style:normal; color:var(--dim); font-size:12px; line-height:20px }
+  .card.on .cap i { color:var(--accent) }
+  .inter { display:flex; align-items:center; justify-content:space-between; padding:0 12px 10px; margin-top:-3px; color:var(--dim); font-size:12px }
+  .switch { width:34px; height:19px; padding:0; border-radius:10px; background:#343a4e; border:1px solid #4a5069; position:relative; flex:none; transition:background .15s }
+  .switch::after { content:""; position:absolute; left:2px; top:2px; width:13px; height:13px; border-radius:50%; background:#c9cedd; transition:transform .15s }
+  .switch:hover { background:#414862 }
+  .switch[aria-checked=true] { background:var(--accent); border-color:var(--accent) }
+  .switch[aria-checked=true]::after { transform:translateX(15px); background:#1d1608 }
+  .switch:disabled { opacity:.4; cursor:default }
+  .del { position:absolute; top:7px; right:7px; padding:2px 9px; font-size:12px; opacity:0; background:#11131ae0 }
+  .card:hover .del, .del:focus-visible { opacity:1 }
+  .empty { color:var(--dim); border:1px dashed #343a4e; border-radius:10px; padding:20px; max-width:56ch }
+  aside { background:var(--panel); border-left:1px solid var(--line); padding:24px 22px; overflow-y:auto }
+  aside h2:first-child { margin-top:4px }
+  .row { display:block; margin-bottom:16px }
+  .row div { display:flex; justify-content:space-between; margin-bottom:5px }
+  .row output { color:var(--dim); font-variant-numeric:tabular-nums }
+  input[type=range] { width:100%; accent-color:var(--accent); margin:0 }
+  select { width:100%; font:inherit; color:var(--text); background:#232735; border:1px solid var(--line); border-radius:7px; padding:6px 8px }
+  .check { display:flex; gap:10px; margin-bottom:12px; cursor:pointer }
+  .check input { accent-color:var(--accent); width:16px; height:16px; margin:2px 0 0; flex:none }
+  #maker { position:fixed; inset:0; z-index:5; background:var(--bg); display:grid; grid-template-columns:330px 1fr; }
+  #maker[hidden] { display:none }
+  #maker .side { overflow-y:auto; padding:22px 22px 28px; border-right:1px solid var(--line); background:var(--panel) }
+  #maker .view { padding:26px; display:flex; flex-direction:column; gap:16px; min-width:0 }
+  #maker .frame { width:100%; aspect-ratio:16/9; max-height:calc(100vh - 130px); border:1px solid var(--line); border-radius:10px; overflow:hidden; background:#000 }
+  #maker iframe { width:100%; height:100%; border:0; display:block }
+  #maker .bar { display:flex; gap:10px; justify-content:flex-end }
+  #maker h1 { margin-bottom:6px }
+  input[type=text], textarea { width:100%; font:inherit; color:var(--text); background:#232735; border:1px solid var(--line); border-radius:7px; padding:7px 9px; user-select:text }
+  textarea { resize:vertical; min-height:62px }
+  .colors { display:flex; gap:8px } .colors input { width:100%; height:34px; border:1px solid var(--line); border-radius:7px; background:#232735; padding:2px; cursor:pointer }
+  .emojis { display:flex; flex-wrap:wrap; gap:3px; margin-top:7px }
+  .emojis button { padding:3px 5px; font-size:18px; line-height:1; background:transparent; border-color:transparent; font-family:"Segoe UI Emoji" }
+  .emojis button:hover { background:#2c3142 }
+  .pair { display:grid; grid-template-columns:1fr 1fr; gap:10px }
+  .edit { position:absolute; top:7px; right:78px; padding:2px 9px; font-size:12px; opacity:0; background:#11131ae0 }
+  .card:hover .edit, .edit:focus-visible { opacity:1 }
+  ::-webkit-scrollbar { width:10px } ::-webkit-scrollbar-thumb { background:#31364a; border-radius:5px; border:2px solid var(--panel) }
+</style>
+<main>
+  <header><h1>Choose a wallpaper</h1><button id="pause">Pause</button><button id="make">Make one…</button><button id="add" class="main">Add your own…</button></header>
+  <div class="grid" id="builtin"></div>
+  <h2>Your wallpapers</h2>
+  <div class="grid" id="mine"></div>
+  <div class="empty" id="empty">Make one with text and emojis, or add a video, picture, GIF or web page (.html). It stays where it is on your disk, so don't move or delete the file while you use it.</div>
+</main>
+<aside>
+  <h2>Look</h2>
+  <label class="row"><div>Speed<output></output></div><input type="range" data-set="speed" min=".1" max="3" step=".1"></label>
+  <label class="row"><div>Brightness<output></output></div><input type="range" data-set="brightness" min=".1" max="1" step=".05"></label>
+  <label class="row"><div>Volume<output></output></div><input type="range" data-set="volume" min="0" max="1" step=".05"></label>
+  <label class="row"><div>Videos and pictures</div><select data-set="fit"><option value="cover">Fill the screen</option><option value="contain">Show everything</option></select></label>
+  <label class="check"><input type="checkbox" data-set="mouse">React to the mouse (all wallpapers)</label>
+  <h2>Performance</h2>
+  <label class="row"><div>Frame rate</div><select data-set="fps" data-num><option value="30">30 FPS</option><option value="60">60 FPS</option><option value="0">Same as screen</option></select></label>
+  <label class="row"><div>Scene detail</div><select data-set="quality" data-num><option value="1">Full</option><option value="0.75">Medium</option><option value="0.5">Low</option></select></label>
+  <label class="check"><input type="checkbox" data-set="pauseFullscreen">Pause for fullscreen apps and games</label>
+  <label class="check"><input type="checkbox" data-set="pauseMaximized">Pause when a window is maximised</label>
+  <label class="check"><input type="checkbox" data-set="pauseBattery">Pause on battery power</label>
+  <h2>App</h2>
+  <label class="check"><input type="checkbox" id="auto">Start with Windows</label>
+</aside>
+<section id="maker" hidden>
+  <div class="side">
+    <h2>Name</h2><input type="text" data-k="title" maxlength="60" value="My wallpaper">
+    <h2>Text</h2><textarea data-k="text"></textarea>
+    <label class="row"><div>Font</div><select data-k="font">
+      <option>Segoe UI</option><option>Bahnschrift</option><option>Georgia</option><option>Cambria</option><option>Consolas</option><option>Impact</option>
+      <option>Comic Sans MS</option><option>Segoe Script</option><option>Gabriola</option><option>Trebuchet MS</option><option>Courier New</option></select></label>
+    <div class="pair">
+      <label class="row"><div>Weight</div><select data-k="weight" data-num><option value="300">Light</option><option value="400">Normal</option><option value="700">Bold</option><option value="900">Black</option></select></label>
+      <label class="row"><div>Place</div><select data-k="pos"><option value="center">Middle</option><option value="top">Top</option><option value="bottom">Bottom</option><option value="left">Left</option><option value="right">Right</option><option value="top left">Top left</option><option value="top right">Top right</option><option value="bottom left">Bottom left</option><option value="bottom right">Bottom right</option></select></label>
+    </div>
+    <label class="row"><div>Size<output></output></div><input type="range" data-k="size" min="3" max="28" step="1"></label>
+    <label class="row"><div>Effect</div><select data-k="effect"><option value="none">None</option><option value="glow">Glow</option><option value="neon">Neon sign</option><option value="outline">Outline</option><option value="shadow">Shadow</option><option value="gradient">Two colours</option><option value="rainbow">Rainbow</option><option value="wave">Wave</option><option value="typewriter">Typewriter</option><option value="pulse">Pulse</option></select></label>
+    <div class="row"><div>Text colours</div><div class="colors"><input type="color" data-k="color"><input type="color" data-k="color2"></div></div>
+    <label class="check"><input type="checkbox" data-k="clock">Show the time and date</label>
+    <h2>Background</h2>
+    <label class="row"><div>Style</div><select data-k="bg.style"><option value="flow">Flowing colours</option><option value="gradient">Gradient</option><option value="solid">Plain colour</option><option value="stars">Starry night</option><option value="synthwave">Synthwave</option><option value="bubbles">Bubbles</option><option value="waves">Waves</option></select></label>
+    <div class="row"><div>Colours</div><div class="colors"><input type="color" data-k="bg.c1"><input type="color" data-k="bg.c2"><input type="color" data-k="bg.c3"></div></div>
+    <label class="row"><div>Speed<output></output></div><input type="range" data-k="speed" min=".2" max="3" step=".1"></label>
+    <h2>Emojis</h2>
+    <input type="text" data-k="emoji.list" placeholder="Type or pick emojis">
+    <div class="emojis" id="emojis"></div>
+    <label class="row" style="margin-top:12px"><div>Movement</div><select data-k="emoji.mode"><option value="float">Float up</option><option value="rain">Fall like rain</option><option value="bounce">Bounce around</option><option value="orbit">Circle the text</option><option value="scatter">Stay put</option></select></label>
+    <div class="pair">
+      <label class="row"><div>How many<output></output></div><input type="range" data-k="emoji.count" min="0" max="120" step="1"></label>
+      <label class="row"><div>Size<output></output></div><input type="range" data-k="emoji.size" min="2" max="14" step=".5"></label>
+    </div>
+  </div>
+  <div class="view">
+    <h1>Make a wallpaper</h1>
+    <div class="frame"><iframe id="preview" src="scenes/made.html" title="Preview"></iframe></div>
+    <div class="bar"><button id="cancel">Cancel</button><button id="save" class="main">Save and use</button></div>
+  </div>
+</section>
+<script>
+const $ = id => document.getElementById(id), send = m => chrome.webview.postMessage(m);
+const show = { speed: v => (+v).toFixed(1) + '×', brightness: v => Math.round(v * 100) + ' %', volume: v => +v ? Math.round(v * 100) + ' %' : 'Muted' };
+const kinds = { video: 'Video', image: 'Picture', web: 'Web page', made: 'Made here' };
+let shown = '';
+
+function card(w, current) {
+  const el = document.createElement('div');
+  el.className = 'card'; el.tabIndex = 0; el.dataset.id = w.id; el.setAttribute('role', 'button');
+  if (w.path) el.title = w.path;
+  const pic = document.createElement('div'); pic.className = 'pic';
+  const label = document.createElement('span'); label.textContent = w.missing ? 'File not found' : w.type === 'web' ? 'Web page' : '';
+  pic.append(label);
+  if (w.type === 'made') {
+    const f = document.createElement('iframe'); f.tabIndex = -1; f.loading = 'lazy';
+    f.src = 'scenes/made.html?still=1&c=' + encodeURIComponent(w.config || '{}'); pic.append(f);
+  } else if (w.thumbUrl && !w.missing) {
+    const m = document.createElement(w.type === 'video' ? 'video' : 'img');
+    if (w.type === 'video') { m.muted = true; m.loop = true; m.preload = 'metadata'; m.src = w.thumbUrl + '#t=1'; } else m.src = w.thumbUrl;
+    pic.append(m);
+  }
+  const cap = document.createElement('div'); cap.className = 'cap';
+  const b = document.createElement('b'); b.textContent = w.title;
+  cap.append(b, document.createElement('i'));
+  el.append(pic, cap);
+  if (w.mouse) { // the switch for wallpapers that react to the mouse
+    const row = document.createElement('div'), sw = document.createElement('button'); row.className = 'inter'; sw.className = 'switch';
+    sw.setAttribute('role', 'switch'); sw.setAttribute('aria-label', 'Interactive: ' + w.title);
+    row.onclick = e => { e.stopPropagation(); if (!sw.disabled) send({ cmd: 'interactive', id: w.id, value: sw.getAttribute('aria-checked') !== 'true' }); };
+    row.append('Interactive', sw); el.append(row);
+  }
+  if (!w.builtIn) {
+    const d = document.createElement('button'); d.className = 'del'; d.textContent = 'Remove'; d.title = 'Take off this list (the file is kept)';
+    d.onclick = e => { e.stopPropagation(); send({ cmd: 'remove', id: w.id }); };
+    el.append(d);
+    if (w.type === 'made') {
+      const b = document.createElement('button'); b.className = 'edit'; b.textContent = 'Edit';
+      b.onclick = e => { e.stopPropagation(); openMaker(w); };
+      el.append(b);
+    }
+  }
+  const pick = () => { if (!w.missing) send({ cmd: 'select', id: w.id }); };
+  el.onclick = pick;
+  el.onkeydown = e => { if (e.target === el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); pick(); } };
+  // Live preview while pointing at a card
+  let timer, frame;
+  el.onmouseenter = () => {
+    if (w.type === 'video') pic.querySelector('video')?.play().catch(() => {});
+    if (w.type === 'scene') timer = setTimeout(() => {
+      frame = document.createElement('iframe'); frame.src = w.pageUrl; frame.style.opacity = 0; frame.tabIndex = -1;
+      const f = frame; f.onload = () => setTimeout(() => f.style.opacity = 1, 250);
+      pic.append(f);
+    }, 250);
+  };
+  el.onmouseleave = () => { clearTimeout(timer); frame?.remove(); frame = null; pic.querySelector('video')?.pause(); };
+  return el;
+}
+
+chrome.webview.addEventListener('message', ({ data: s }) => {
+  const key = JSON.stringify(s.items);
+  if (key !== shown) {
+    shown = key;
+    $('builtin').replaceChildren(...s.items.filter(w => w.builtIn).map(card));
+    $('mine').replaceChildren(...s.items.filter(w => !w.builtIn).map(card));
+    $('empty').hidden = s.items.some(w => !w.builtIn);
+  }
+  for (const el of document.querySelectorAll('.card')) {
+    const w = s.items.find(i => i.id === el.dataset.id), on = w.id === s.current;
+    el.classList.toggle('on', on); el.setAttribute('aria-pressed', on);
+    el.querySelector('i').textContent = on ? 'On desktop' : kinds[w.type] || '';
+    const sw = el.querySelector('.switch');
+    if (sw) {
+      sw.setAttribute('aria-checked', s.settings.mouse && !s.settings.mouseOff.includes(w.id)); sw.disabled = !s.settings.mouse;
+      sw.parentElement.title = s.settings.mouse ? w.mouse : 'Turned off for all wallpapers. Tick "React to the mouse" on the right to use this.';
+    }
+  }
+  $('pause').textContent = s.paused ? 'Resume' : 'Pause';
+  $('auto').checked = s.autostart;
+  for (const el of document.querySelectorAll('[data-set]')) {
+    const v = s.settings[el.dataset.set];
+    if (el.type === 'checkbox') el.checked = v;
+    else if (el !== document.activeElement || el.tagName === 'SELECT') el.value = v;
+    label(el);
+  }
+});
+function label(el) { const o = el.parentElement.querySelector('output'); if (o) o.textContent = show[el.dataset.set](el.value); }
+for (const el of document.querySelectorAll('[data-set]')) {
+  let timer;
+  el.oninput = () => {
+    label(el);
+    clearTimeout(timer);
+    timer = setTimeout(() => send({ cmd: 'set', name: el.dataset.set,
+      value: el.type === 'checkbox' ? el.checked : el.type === 'range' || 'num' in el.dataset ? +el.value : el.value }), 60);
+  };
+}
+$('pause').onclick = () => send({ cmd: 'pause' });
+$('add').onclick = () => send({ cmd: 'add' });
+$('auto').onchange = e => send({ cmd: 'autostart', value: e.target.checked });
+// ---- the wallpaper maker ----
+const START = { title: 'My wallpaper', text: 'Hello 👋', font: 'Segoe UI', weight: 700, size: 10, color: '#ffffff', color2: '#ffd36e', effect: 'glow', pos: 'center',
+  bg: { style: 'flow', c1: '#141e46', c2: '#ff7eb3', c3: '#6a3093' }, emoji: { list: '✨🚀🌙⭐', mode: 'float', count: 24, size: 5 }, clock: false, speed: 1 };
+const PICKS = '😀😎🥳😍🤩😂🙂😇🤖👾👽💀🔥✨⭐🌟🌙☀️🌈☁️❄️⚡🌸🌻🍀🍁🌊🚀🛸✈️🪐🌍💎💖💜💙💚💛🧡🎉🎈🎮🎧🎵⚽🏀♟️🐑🐱🐶🦊🐼🦄🐉🍕🍩☕🍓🍉🇨🇿'.match(/\p{RI}\p{RI}|\p{Extended_Pictographic}\uFE0F?/gu);
+let making = null, draft = null;
+const getK = (o, k) => k.split('.').reduce((a, p) => a?.[p], o);
+const setK = (o, k, v) => { const p = k.split('.'); p.slice(0, -1).reduce((a, x) => a[x], o)[p.at(-1)] = v; };
+const fmt = { size: v => v + ' %', speed: v => (+v).toFixed(1) + '×', 'emoji.count': v => v, 'emoji.size': v => v };
+function preview() { const f = $('preview').contentWindow; if (f?.apply) f.apply(draft); }
+function openMaker(w) {
+  making = w?.id || null;
+  draft = structuredClone(START);
+  if (w) { try { Object.assign(draft, JSON.parse(w.config)); } catch { } draft.title = w.title; }
+  for (const el of document.querySelectorAll('#maker [data-k]')) {
+    const v = getK(draft, el.dataset.k);
+    if (el.type === 'checkbox') el.checked = !!v; else el.value = v;
+    const o = fmt[el.dataset.k] && el.parentElement.querySelector('output'); if (o) o.textContent = fmt[el.dataset.k](el.value);
+  }
+  $('maker').hidden = false; preview(); document.querySelector('#maker textarea').focus();
+}
+for (const el of document.querySelectorAll('#maker [data-k]')) el.addEventListener('input', () => {
+  const v = el.type === 'checkbox' ? el.checked : el.type === 'range' || 'num' in el.dataset ? +el.value : el.value;
+  setK(draft, el.dataset.k, v);
+  const o = fmt[el.dataset.k] && el.parentElement.querySelector('output'); if (o) o.textContent = fmt[el.dataset.k](el.value);
+  preview();
+});
+$('preview').onload = preview;
+$('emojis').append(...PICKS.map(e => {
+  const b = document.createElement('button'); b.textContent = e; b.title = 'Add ' + e;
+  b.onclick = () => { const i = document.querySelector('[data-k="emoji.list"]'); i.value += e; i.dispatchEvent(new Event('input')); };
+  return b;
+}));
+$('make').onclick = () => openMaker(null);
+$('cancel').onclick = () => { $('maker').hidden = true; };
+$('save').onclick = () => {
+  const { title, ...config } = draft;
+  send({ cmd: 'save', id: making, title, config: JSON.stringify(config) });
+  $('maker').hidden = true;
+};
+addEventListener('keydown', e => { if (e.key === 'Escape' && !$('maker').hidden) $('maker').hidden = true; });
+send({ cmd: 'ready' });
+</script>
+</html>

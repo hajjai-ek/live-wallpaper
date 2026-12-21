@@ -1,0 +1,167 @@
+<!DOCTYPE html><meta charset="utf-8">
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#0b1526}canvas{position:fixed;inset:0;width:100vw;height:100vh}</style>
+<body><canvas></canvas><script src="../common.js"></script><script>
+// Ruler-and-compass constructions that draw themselves. y points up; 1 unit is about a third of the screen height.
+const V = {
+  add: (a, b) => [a[0] + b[0], a[1] + b[1]], sub: (a, b) => [a[0] - b[0], a[1] - b[1]], mul: (a, k) => [a[0] * k, a[1] * k],
+  len: a => Math.hypot(a[0], a[1]), mid: (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], at: (r, deg) => [r * Math.cos(deg * D), r * Math.sin(deg * D)],
+  dir: (a, b) => Math.atan2(b[1] - a[1], b[0] - a[0])
+};
+const dist = (a, b) => V.len(V.sub(a, b));
+function circles(a, r, b, s) { // both meeting points of two circles
+  const d = dist(a, b), x = (d * d + r * r - s * s) / (2 * d), h = Math.sqrt(Math.max(r * r - x * x, 0)), u = V.mul(V.sub(b, a), 1 / d), m = V.add(a, V.mul(u, x));
+  return [[m[0] - u[1] * h, m[1] + u[0] * h], [m[0] + u[1] * h, m[1] - u[0] * h]];
+}
+function cross(a, b, c, d) { // where line ab meets line cd
+  const r = V.sub(b, a), s = V.sub(d, c), q = V.sub(c, a), k = (q[0] * s[1] - q[1] * s[0]) / (r[0] * s[1] - r[1] * s[0]);
+  return V.add(a, V.mul(r, k));
+}
+const foot = (p, a, b) => { const u = V.sub(b, a), k = ((p[0] - a[0]) * u[0] + (p[1] - a[1]) * u[1]) / (u[0] ** 2 + u[1] ** 2); return V.add(a, V.mul(u, k)); };
+
+// Steps of a drawing: points, lines and arcs. "main" marks the result, everything else is a thin helper line.
+const P = (p, name) => ({ kind: 'P', p, name });
+const L = (a, b, main) => ({ kind: 'L', a, b, main });
+const C = (o, r, from = 0, sweep = 2 * Math.PI, main = false) => ({ kind: 'C', o, r, from, sweep, main });
+const through = (o, p, r, main) => C(o, r, V.dir(o, p) - .28, .56, main); // a short arc around p
+const extend = (a, b, k) => { const u = V.mul(V.sub(b, a), k); return [V.sub(a, u), V.add(b, u)]; };
+const wobble = deg => deg + (Math.random() * 2 - 1) * 14;
+const triangle = r => [V.at(r, wobble(108)), V.at(r, wobble(212)), V.at(r, wobble(328))];
+const sides = (A, B, Q, main) => [L(A, B, main), L(B, Q, main), L(Q, A, main)];
+function bisector(a, b, k = .12) { // of the segment ab
+  const r = dist(a, b) * .64, [p, q] = circles(a, r, b, r);
+  return [through(a, p, r), through(b, p, r), through(a, q, r), through(b, q, r), L(...extend(p, q, k))];
+}
+function halve(o, a, b, reach) { // of the angle aob
+  const r = Math.min(dist(o, a), dist(o, b)) * .36, p = V.add(o, V.mul(V.sub(a, o), r / dist(o, a))), q = V.add(o, V.mul(V.sub(b, o), r / dist(o, b)));
+  const m = circles(p, r, q, r).sort((x, y) => dist(y, o) - dist(x, o))[0];
+  return [through(o, p, r), through(o, q, r), through(p, m, r), through(q, m, r), L(o, V.add(o, V.mul(V.sub(m, o), reach / dist(m, o))))];
+}
+const DRAWINGS = [
+  () => {
+    const pts = [0, 1, 2, 3, 4, 5].map(i => V.at(1, 90 + i * 60));
+    return ['Regular hexagon', [P([0, 0], 'O'), C([0, 0], 1), P(pts[0], 'A'), ...pts.slice(0, 5).flatMap((p, i) => [through(p, pts[i + 1], 1), P(pts[i + 1], 'BCDEF'[i])]), ...pts.map((p, i) => L(p, pts[(i + 1) % 6], true))]];
+  },
+  () => {
+    const [A, B, Q] = triangle(1);
+    return ['Circle through three points', [P(A, 'A'), P(B, 'B'), P(Q, 'C'), ...sides(A, B, Q), ...bisector(A, B), ...bisector(B, Q), P([0, 0], 'O'), C([0, 0], 1, V.dir([0, 0], A), 2 * Math.PI, true)]];
+  },
+  () => {
+    const A = V.at(1, 90), O = [0, 0], E = [1, 0], M = [.5, 0], r = dist(M, A), F = [.5 - r, 0], s = dist(A, F);
+    const pts = [0, 1, 2, 3, 4].map(i => V.at(1, 90 + 72 * i));
+    return ['Regular pentagon', [P(O, 'O'), C(O, 1, Math.PI / 2), L([-1.15, 0], [1.15, 0]), L([0, -1.1], [0, 1.15]), P(A, 'A'), through(E, circles(O, 1, E, 1)[0], 1), through(E, circles(O, 1, E, 1)[1], 1),
+      L(...extend(...circles(O, 1, E, 1), .05)), P(M, 'M'), C(M, r, V.dir(M, A), Math.PI - V.dir(M, A)), P(F, 'F'), C(A, s, V.dir(A, F), V.dir(A, pts[1]) - V.dir(A, F)),
+      ...pts.slice(1).flatMap((p, i) => [...(i ? [through(pts[i], p, s)] : []), P(p, 'BCDE'[i])]), ...pts.map((p, i) => L(p, pts[(i + 1) % 5], true))]];
+  },
+  () => {
+    const [A, B, Q] = triangle(1.12), a = dist(B, Q), b = dist(Q, A), c = dist(A, B), w = a + b + c;
+    const I = [(a * A[0] + b * B[0] + c * Q[0]) / w, (a * A[1] + b * B[1] + c * Q[1]) / w], T = foot(I, B, Q);
+    return ['Circle inside a triangle', [P(A, 'A'), P(B, 'B'), P(Q, 'C'), ...sides(A, B, Q), ...halve(B, Q, A, dist(B, I) * 1.35), ...halve(Q, A, B, dist(Q, I) * 1.35), P(I, 'I'), L(I, T), P(T, 'T'), C(I, dist(I, T), V.dir(I, T), 2 * Math.PI, true)]];
+  },
+  () => {
+    const r = .42, o = [[0, 0]];
+    for (let i = 0; i < 6; i++) o.push(V.at(r, 90 + 60 * i));
+    for (let i = 0; i < 6; i++) o.push(V.at(2 * r, 90 + 60 * i), V.at(r * Math.sqrt(3), 120 + 60 * i));
+    return ['Flower of life', [...o.map(p => C(p, r, Math.PI / 2, 2 * Math.PI, true)), C([0, 0], 3 * r, Math.PI / 2, 2 * Math.PI)]];
+  },
+  () => {
+    const [A, B, Q] = triangle(1.12), m = [V.mid(A, B), V.mid(B, Q), V.mid(Q, A)], f = [foot(Q, A, B), foot(A, B, Q), foot(B, Q, A)], H = V.add(V.add(A, B), Q);
+    const e = [V.mid(A, H), V.mid(B, H), V.mid(Q, H)], N = V.mul(H, .5);
+    return ['Nine-point circle', [P(A, 'A'), P(B, 'B'), P(Q, 'C'), ...sides(A, B, Q), ...m.map(p => P(p)), L(Q, f[0]), L(A, f[1]), L(B, f[2]), ...f.map(p => P(p)), P(H, 'H'), ...e.map(p => P(p)), P(N, 'N'), C(N, .56, V.dir(N, m[0]), 2 * Math.PI, true)]];
+  },
+  () => { // quarter circles in ever smaller squares
+    const phi = (1 + Math.sqrt(5)) / 2, steps = []; let h = 1.75, x = -h * phi / 2, y = -h / 2, w = h * phi, k = 0;
+    const arcs = []; steps.push(L([x, y], [x + w, y]), L([x + w, y], [x + w, y + h]), L([x + w, y + h], [x, y + h]), L([x, y + h], [x, y]));
+    for (; k < 9; k++) {
+      const s = Math.min(w, h), q = Math.PI / 2;
+      if (k % 4 === 0) { arcs.push(C([x + s, y], s, 2 * q, -q, true)); x += s; w -= s; steps.push(L([x, y], [x, y + h])); }
+      else if (k % 4 === 1) { arcs.push(C([x, y + h - s], s, q, -q, true)); h -= s; steps.push(L([x + w, y + h], [x, y + h])); }
+      else if (k % 4 === 2) { arcs.push(C([x + w - s, y + h], s, 0, -q, true)); w -= s; steps.push(L([x + w, y + h], [x + w, y])); }
+      else { arcs.push(C([x + w, y + s], s, -q, -q, true)); y += s; h -= s; steps.push(L([x, y], [x + w, y])); }
+    }
+    return ['Golden spiral', [...steps, ...arcs]];
+  }
+];
+
+const cv = document.querySelector('canvas'), g = cv.getContext('2d');
+let W, H, U, paper;
+function size() {
+  const k = devicePixelRatio * (window.wallpaper?.settings.quality || 1);
+  W = innerWidth; H = innerHeight; U = H * .31; cv.width = W * k; cv.height = H * k; g.setTransform(k, 0, 0, k, 0, 0);
+  paper = document.createElement('canvas'); paper.width = cv.width; paper.height = cv.height;
+  const p = paper.getContext('2d'); p.scale(k, k);
+  const bg = p.createRadialGradient(W / 2, H * .46, 0, W / 2, H / 2, W * .62); bg.addColorStop(0, '#16294a'); bg.addColorStop(1, '#070e1c');
+  p.fillStyle = bg; p.fillRect(0, 0, W, H);
+  const q = U / 4;
+  for (const [v, n, c] of [[1, W, 0], [0, H, 1]]) for (let i = -60; i <= 60; i++) {
+    const at = (v ? W / 2 : H * .475) + i * q; if (at < 0 || at > n) continue;
+    p.fillStyle = i % 4 ? 'rgba(130,170,230,.05)' : 'rgba(130,170,230,.10)'; v ? p.fillRect(at, 0, 1, H) : p.fillRect(0, at, W, 1);
+  }
+}
+addEventListener('resize', size); addEventListener('wallpapersettings', size); size();
+const X = p => W / 2 + p[0] * U, Y = p => H * .475 - p[1] * U;
+
+let order = [], now = null, prev = 0;
+function next() {
+  if (!order.length) order = now ? DRAWINGS.map((_, i) => i).sort(() => Math.random() - .5) : DRAWINGS.map((_, i) => i);
+  const [title, steps] = DRAWINGS[order.shift()]();
+  for (const s of steps) s.time = s.kind === 'P' ? .22 : s.kind === 'L' ? .35 + dist(s.a, s.b) * .38 : .40 + Math.abs(s.sweep) * s.r * .30 + (s.main ? .4 : 0);
+  now = { title, steps, i: 0, t: 0, hold: 0 };
+}
+next();
+function stroke(s, k) {
+  g.beginPath();
+  if (s.kind === 'L') { const e = V.add(s.a, V.mul(V.sub(s.b, s.a), k)); g.moveTo(X(s.a), Y(s.a)); g.lineTo(X(e), Y(e)); }
+  else g.arc(X(s.o), Y(s.o), s.r * U, -s.from, -(s.from + s.sweep * k), s.sweep > 0);
+  if (s.main) {
+    g.strokeStyle = 'rgba(255,190,92,.10)'; g.lineWidth = 13; g.stroke();
+    g.strokeStyle = 'rgba(255,196,104,.22)'; g.lineWidth = 6; g.stroke(); g.strokeStyle = '#ffdc9c'; g.lineWidth = 2.2; g.stroke();
+  } else {
+    g.strokeStyle = 'rgba(110,180,255,.12)'; g.lineWidth = 5; g.stroke(); g.strokeStyle = 'rgba(150,200,255,.66)'; g.lineWidth = 1.2; g.stroke();
+  }
+}
+function point(s, k) {
+  const x = X(s.p), y = Y(s.p);
+  g.fillStyle = `rgba(190,225,255,${.20 * k})`; g.beginPath(); g.arc(x, y, 9 * k, 0, 7); g.fill();
+  g.fillStyle = '#eaf5ff'; g.beginPath(); g.arc(x, y, 3.1 * k, 0, 7); g.fill();
+  if (s.name) {
+    const out = V.len(s.p) > .25 ? V.mul(s.p, 1 / V.len(s.p)) : [.7, .7];
+    g.globalAlpha *= k; g.fillStyle = '#cfe3ff'; g.font = `italic ${H * .021}px Cambria,Georgia,serif`; g.textAlign = 'center'; g.fillText(s.name, x + out[0] * H * .022, y - out[1] * H * .022 + H * .007); g.globalAlpha /= k;
+  }
+}
+function tools(s, k) { // the compass or the ruler at work
+  if (s.kind === 'C') {
+    const a = s.from + s.sweep * k, tip = V.add(s.o, V.at(s.r, a / D)), ox = X(s.o), oy = Y(s.o), tx = X(tip), ty = Y(tip), leg = Math.max(U * .78, s.r * U * .68);
+    const mx = (ox + tx) / 2, my = (oy + ty) / 2, half = Math.hypot(tx - ox, ty - oy) / 2, up = Math.sqrt(Math.max(leg * leg - half * half, 0)) * .8, hx = mx + up * .28, hy = my - up;
+    g.lineCap = 'round';
+    for (const [x, y, c] of [[ox, oy, 'rgba(205,220,242,.60)'], [tx, ty, 'rgba(255,210,140,.75)']]) {
+      g.strokeStyle = 'rgba(8,16,32,.5)'; g.lineWidth = 8; g.beginPath(); g.moveTo(hx, hy); g.lineTo(x, y); g.stroke();
+      g.strokeStyle = c; g.lineWidth = 4.5; g.beginPath(); g.moveTo(hx, hy); g.lineTo(x + (hx - x) * .16, y + (hy - y) * .16); g.stroke(); g.lineWidth = 1.6; g.beginPath(); g.moveTo(hx, hy); g.lineTo(x, y); g.stroke();
+    }
+    g.fillStyle = '#dbe7fa'; g.beginPath(); g.arc(hx, hy, 8, 0, 7); g.fill(); g.strokeStyle = '#dbe7fa'; g.lineWidth = 6; g.beginPath(); g.moveTo(hx, hy); g.lineTo(hx + up * .03, hy - 22); g.stroke();
+    return [tx, ty];
+  }
+  const e = V.add(s.a, V.mul(V.sub(s.b, s.a), k)), an = Math.atan2(Y(s.b) - Y(s.a), X(s.b) - X(s.a)), len = dist(s.a, s.b) * U;
+  g.save(); g.translate(X(s.a), Y(s.a)); g.rotate(an); g.fillStyle = 'rgba(170,205,255,.085)'; g.strokeStyle = 'rgba(190,215,255,.28)'; g.lineWidth = 1;
+  g.beginPath(); g.rect(-22, 4, len + 44, 38); g.fill(); g.stroke(); g.beginPath(); for (let x = 0, i = 0; x <= len; x += U / 20, i++) { g.moveTo(x, 4); g.lineTo(x, i % 5 ? 10 : 17); } g.stroke(); g.restore();
+  return [X(e), Y(e)];
+}
+requestAnimationFrame(function frame(t) {
+  requestAnimationFrame(frame);
+  const dt = prev ? Math.min(t - prev, 100) / 1000 : 0; prev = t;
+  const d = now; let s = d.steps[d.i];
+  if (s) { d.t += dt / s.time; if (d.t >= 1.12) { d.t = 0; d.i++; s = d.steps[d.i]; } } else d.hold += dt;
+  if (d.hold > 8.5) return next();
+  g.globalAlpha = 1; g.drawImage(paper, 0, 0, W, H);
+  if (mouse.inside) { const m = g.createRadialGradient(mouse.x * W, mouse.y * H, 0, mouse.x * W, mouse.y * H, U * .8); m.addColorStop(0, 'rgba(120,170,255,.10)'); m.addColorStop(1, 'rgba(120,170,255,0)'); g.fillStyle = m; g.fillRect(0, 0, W, H); }
+  const fade = 1 - smooth(7, 8.4, d.hold), done = d.steps.slice(0, d.i), helpers = fade * (1 - .55 * smooth(0, 1.5, d.hold));
+  for (const q of done) if (q.kind !== 'P') { g.globalAlpha = q.main ? fade : helpers; stroke(q, 1); }
+  g.globalAlpha = fade;
+  for (const q of done) if (q.kind === 'P') point(q, 1);
+  if (s) {
+    const k = smooth(0, 1, d.t);
+    if (s.kind === 'P') point(s, Math.max(k, .01));
+    else { stroke(s, k); const [x, y] = tools(s, k), a = g.createRadialGradient(x, y, 0, x, y, 26); a.addColorStop(0, 'rgba(255,240,205,.95)'); a.addColorStop(.2, 'rgba(255,205,125,.45)'); a.addColorStop(1, 'rgba(255,190,100,0)'); g.fillStyle = a; g.fillRect(x - 26, y - 26, 52, 52); }
+  }
+  g.globalAlpha = fade * .85; g.fillStyle = '#d5e4fb'; g.font = `${H * .024}px Cambria,Georgia,serif`; g.textAlign = 'center'; g.fillText(d.title, W / 2, H * .905); g.globalAlpha = 1;
+});
+</script></body>

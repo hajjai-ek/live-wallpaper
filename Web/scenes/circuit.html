@@ -1,0 +1,44 @@
+<!DOCTYPE html><meta charset="utf-8"><body><script src="../sketch.js"></script><script>
+// A circuit board with signals running along its copper tracks between the chips.
+const R = Math.random, DIR = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]], HUES = ['#5cf2c8', '#7fd0ff', '#ffd27a'];
+let W = 0, Hh = 0, back, long, paths, pulses, glows, chips, u;
+function build(w, h) {
+  W = w; Hh = h; u = h / 54; const C = Math.ceil(w / u) + 1, Rr = 56, used = new Uint8Array(C * Rr), at = (x, y) => x < 0 || y < 0 || x >= C || y >= Rr || used[y * C + x];
+  chips = []; paths = []; pulses = [];
+  const big = { x: Math.round(C * .5) - 8, y: 19, w: 16, h: 16 }; chips.push(big);
+  for (let i = 0; i < 90 && chips.length < 11; i++) { const k = { w: 5 + Math.floor(R() * 7), h: 4 + Math.floor(R() * 5), x: 0, y: 0 }; k.x = 2 + Math.floor(R() * (C - k.w - 4)); k.y = 2 + Math.floor(R() * (Rr - k.h - 6)); if (chips.every(c => k.x > c.x + c.w + 5 || c.x > k.x + k.w + 5 || k.y > c.y + c.h + 4 || c.y > k.y + k.h + 4)) chips.push(k); }
+  for (const c of chips) for (let y = c.y; y <= c.y + c.h; y++) for (let x = c.x; x <= c.x + c.w; x++) used[y * C + x] = 1;
+  const starts = []; for (const c of chips) { for (let x = c.x + 1; x < c.x + c.w; x++) starts.push([x, c.y - 1, 6], [x, c.y + c.h + 1, 2]); for (let y = c.y + 1; y < c.y + c.h; y++) starts.push([c.x - 1, y, 4], [c.x + c.w + 1, y, 0]); }
+  for (let i = 0; i < 260; i++) starts.push([Math.floor(R() * C), Math.floor(R() * Rr), Math.floor(R() * 4) * 2]);
+  for (const [sx, sy, d0] of starts) { // a track: mostly straight, turning by 45 degrees, never touching another
+    if (at(sx, sy)) continue; let x = sx, y = sy, d = d0; const p = [[x, y]]; used[y * C + x] = 1; const max = 8 + R() * 38;
+    while (p.length < max) { let ok = false; for (const k of R() < .82 ? [0, 1, -1] : R() < .5 ? [1, 0, -1] : [-1, 0, 1]) { const n = (d + k + 8) % 8, [dx, dy] = DIR[n]; if (!at(x + dx, y + dy) && !(dx && dy && at(x + dx, y) && at(x, y + dy))) { x += dx; y += dy; d = n; ok = true; break; } } if (!ok) break; used[y * C + x] = 1; p.push([x, y]); }
+    if (p.length > 3) paths.push(p);
+  }
+  long = paths.filter(p => p.length > 11); // signals only run on the longer tracks
+  const line = (c, p) => { c.beginPath(); p.forEach(([x, y], i) => i ? c.lineTo(x * u, y * u) : c.moveTo(x * u, y * u)); c.stroke(); };
+  back = sheet(w, h, c => {
+    const g = c.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w * .62); g.addColorStop(0, '#0c3a35'); g.addColorStop(1, '#03130f'); c.fillStyle = g; c.fillRect(0, 0, w, h);
+    c.lineJoin = c.lineCap = 'round';
+    for (const p of paths) { c.strokeStyle = '#02100d'; c.lineWidth = u * .46; c.save(); c.translate(u * .06, u * .10); line(c, p); c.restore(); c.strokeStyle = '#1c6a58'; c.lineWidth = u * .30; line(c, p); c.strokeStyle = '#2f8d74'; c.lineWidth = u * .08; c.save(); c.translate(-u * .06, -u * .07); line(c, p); c.restore(); const [ex, ey] = p.at(-1); c.fillStyle = '#c9a657'; c.beginPath(); c.arc(ex * u, ey * u, u * .36, 0, 7); c.fill(); c.fillStyle = '#04110e'; c.beginPath(); c.arc(ex * u, ey * u, u * .15, 0, 7); c.fill(); }
+    for (const k of chips) { const x = (k.x - .25) * u, y = (k.y - .25) * u, a = (k.w + .5) * u, b = (k.h + .5) * u; c.fillStyle = '#b9bfc4'; for (let i = 1; i < k.w; i++) { c.fillRect((k.x + i - .17) * u, y - u * .55, u * .34, b + u * 1.1); } for (let i = 1; i < k.h; i++) c.fillRect(x - u * .55, (k.y + i - .17) * u, a + u * 1.1, u * .34);
+      c.shadowColor = 'rgba(0,0,0,.7)'; c.shadowBlur = u * .8; c.shadowOffsetY = u * .3; const q = c.createLinearGradient(x, y, x + a, y + b); q.addColorStop(0, '#2b2f36'); q.addColorStop(.5, '#16181d'); q.addColorStop(1, '#0c0d11'); c.fillStyle = q; c.fillRect(x, y, a, b); c.shadowColor = 'transparent'; c.strokeStyle = 'rgba(255,255,255,.10)'; c.lineWidth = u * .06; c.strokeRect(x + u * .15, y + u * .15, a - u * .3, b - u * .3); c.fillStyle = '#06070a'; c.beginPath(); c.arc(x + u * .8, y + u * .8, u * .25, 0, 7); c.fill();
+      if (k === big) { c.fillStyle = q; c.strokeStyle = 'rgba(200,215,225,.35)'; c.strokeRect(x + a * .2, y + b * .2, a * .6, b * .6); }
+      c.fillStyle = 'rgba(215,225,235,.42)'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.font = `600 ${u * (k === big ? 1.7 : .72)}px Consolas,monospace`; c.fillText(k === big ? 'EMIL-1' : 'LW' + (100 + Math.floor(R() * 900)), x + a / 2, y + b / 2); }
+  });
+  glows = HUES.map(col => sheet(64, 64, c => { const g = c.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, '#fff'); g.addColorStop(.16, col); g.addColorStop(.42, col + '40'); g.addColorStop(1, col + '00'); c.fillStyle = g; c.fillRect(0, 0, 64, 64); }));
+}
+sketch((c, w, h, t, dt) => {
+  if (w !== W || h !== Hh) build(w, h);
+  c.drawImage(back, 0, 0); c.globalCompositeOperation = 'lighter';
+  while (pulses.length < 70) { const p = long[Math.floor(R() * long.length)]; pulses.push({ p, s: -R() * 14, v: 9 + R() * 13, k: R() < .68 ? 0 : R() < .7 ? 1 : 2, back: R() < .4 }); }
+  for (const q of pulses) { // a bright head with a fading tail
+    q.s += q.v * dt; const n = q.p.length - 1;
+    for (let i = 0; i < 9; i++) { const s = q.s - i * .42; if (s < 0 || s > n) continue; const v = q.back ? n - s : s, a = Math.min(n - 1, Math.floor(v)), f = v - a, x = (q.p[a][0] + (q.p[a + 1][0] - q.p[a][0]) * f) * u, y = (q.p[a][1] + (q.p[a + 1][1] - q.p[a][1]) * f) * u, z = u * (i ? .62 : 1.25); c.globalAlpha = i ? .75 * (1 - i / 9) : 1; c.drawImage(glows[q.k], x - z, y - z, z * 2, z * 2); }
+    if (q.s > n) { const e = Math.max(0, 1 - (q.s - n) / 5), [x, y] = q.back ? q.p[0] : q.p[n], z = u * 1.9; c.globalAlpha = e; c.drawImage(glows[q.k], x * u - z, y * u - z, z * 2, z * 2); }
+  }
+  pulses = pulses.filter(q => q.s < q.p.length + 5);
+  const k = chips[0], z = u * 13; c.globalAlpha = .10 + .06 * Math.sin(t * 1.7); c.drawImage(glows[0], (k.x + k.w / 2) * u - z, (k.y + k.h / 2) * u - z, z * 2, z * 2);
+  c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
+}, { fps: 30 });
+</script></body>

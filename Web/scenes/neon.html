@@ -1,0 +1,34 @@
+<!DOCTYPE html><meta charset="utf-8"><body><script src="../shader.js"></script><script>
+runShader(`
+float line(float x,float w){ float d=abs(fract(x-.5)-.5), fw=fwidth(x); return smoothstep(w+fw,max(w-fw,0.),d)*min(1.,w*2./fw+.25); }
+vec3 scene(vec2 uv){
+  float hz=-.22+iMouse.y*.02; vec2 p=uv-vec2(0,hz); float pan=iMouse.x*.06;
+  float px=2./iRes.y; vec3 c;
+  if(p.y>0.){
+    c=mix(vec3(.42,.07,.36),vec3(.035,.015,.12),smoothstep(0.,.75,p.y)); c=mix(c,vec3(.008,.006,.035),smoothstep(.5,1.25,p.y));
+    c+=(stars(uv+pan*.2,11.,.4)+stars(uv+7.,24.,.3)*.6)*smoothstep(.25,.8,p.y);
+    vec2 s=p-vec2(-pan*.4,.36); float d=length(s), R=.42;
+    vec3 sun=mix(vec3(1.,.12,.48),vec3(1.,.82,.30),smoothstep(-.32,.38,s.y));
+    float y=(R*.35-s.y)*9.; float gap=.06+.10*clamp(y,0.,6.)/1.4;
+    float cut=s.y<R*.35?smoothstep(gap-.04,gap+.04,abs(fract(y-iTime*.10)-.5)*2.):1.;
+    c=mix(c,sun,smoothstep(px,-px,d-R)*cut);
+    c+=vec3(1.,.22,.5)*exp(-max(d-R,0.)*4.6)*.36*step(0.,d-R);
+    float x=uv.x+pan; float valley=smoothstep(.15,1.5,abs(uv.x));
+    float far=.05+.20*fbm(vec2(x*2.2+9.,1.))*(.4+valley), h=.70*fbm(vec2(x*2.9+3.,5.))*valley;
+    c=mix(c,vec3(.16,.035,.24),smoothstep(px,-px,p.y-far)*.92);
+    float m=smoothstep(px,-px,p.y-h);
+    vec3 mc=mix(vec3(.05,.01,.12),vec3(.02,.005,.06),p.y*2.);
+   c=mix(c,mc,m); c+=vec3(.15,.85,1.)*exp(-abs(p.y-h)*130.)*smoothstep(0.,.07,h)*.75;
+  } else {
+    float z=.42/(-p.y+.004); vec2 g=vec2((uv.x+pan*1.5)*z*1.9,z*1.6+iTime*.55);
+    float fade=exp(-z*.085);
+    c=mix(vec3(.20,.03,.24),vec3(.018,.006,.06),smoothstep(0.,.5,-p.y));
+    float l=max(line(g.x,.018),line(g.y,.018));
+    float soft=exp(-abs(fract(g.x-.5)-.5)*16.)+exp(-abs(fract(g.y-.5)-.5)*16.);
+    c+=mix(vec3(1.,.15,.75),vec3(.2,.75,1.),smoothstep(.0,.8,-p.y))*(l*.95+soft*.20)*fade;
+    c+=vec3(1.,.35,.45)*exp(-abs(uv.x+pan*.4)*3.4)*exp(p.y*3.4)*.36;
+  }
+  c+=vec3(1.,.28,.62)*exp(-abs(p.y)*22.)*.35;
+  return pow(1.-exp(-c*1.55),vec3(.95));
+}`);
+</script></body>

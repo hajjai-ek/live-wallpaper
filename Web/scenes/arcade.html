@@ -1,0 +1,37 @@
+<!DOCTYPE html><meta charset="utf-8"><body><script src="../sketch.js"></script><script>
+// An old arcade space shooter that plays itself. Every wave brings newly drawn aliens.
+const H = 200, R = Math.random, COLS = ['#ff5d73', '#ffb14a', '#ffe95c', '#66e38a', '#5cc8ff', '#b58bff', '#ff8bd8']; let W = 0, stars, foes = [], shots = [], bombs = [], bits = [], ship, wave = 0, score = 0, best = 0, pause = 0, step = 0, dir = 1, beat = 0, lives = 3;
+const make = (kind) => { // a random symmetrical creature of 11 x 8 pixels, in two poses
+  const g = []; for (let y = 0; y < 8; y++) { const r = []; for (let x = 0; x < 6; x++) r.push(R() < (y === 0 || y === 7 ? .42 : x > 2 ? .82 : .52)); g.push(r); } g[3][3] = false; g[3][4] = g[3][5] = g[2][3] = g[4][3] = g[4][4] = g[4][5] = true; // eyes
+  return [0, 1].map(p => sheet(11, 8, c => { c.fillStyle = COLS[kind % COLS.length]; g.forEach((r, y) => r.forEach((v, x) => { const sx = p && y > 5 ? (x + 1) % 6 : x; if (v) { c.fillRect(sx, y, 1, 1); c.fillRect(10 - sx, y, 1, 1); } })); })); };
+const SHIP = ['......#......', '.....###.....', '.....###.....', '.#...###...#.', '.#..#####..#.', '.###########.', '#############', '##.##.#.##.##'];
+function start(w) { wave++; dir = 1; step = 0; foes = []; const n = Math.floor((w - 90) / 19), kinds = [0, 1, 2, 3].map(i => make(i + wave)); for (let y = 0; y < 5; y++) for (let x = 0; x < n; x++) foes.push({ x: 25 + x * 19, y: 24 + y * 14, k: kinds[Math.min(3, y)], c: COLS[(Math.min(3, y) + wave) % COLS.length], v: (5 - y) * 10 }); }
+const boom = (x, y, col, n = 16) => { for (let i = 0; i < n; i++) { const a = R() * 6.3, v = 10 + R() * 42; bits.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: .35 + R() * .4, col }); } };
+sketch((c, w, h, t, dt) => {
+  if (w !== W) { W = w; stars = Array.from({ length: Math.round(w * .45) }, () => ({ x: R() * w, y: R() * H, z: .2 + R() })); ship = { x: w / 2, gun: 0, dead: 0 }; wave = 0; score = 0; start(w); }
+  c.fillStyle = '#05050f'; c.fillRect(0, 0, w, h);
+  for (const s of stars) { s.y += s.z * 14 * dt; if (s.y > H) { s.y = 0; s.x = R() * w; } c.fillStyle = s.z > .85 ? '#c9d4ff' : s.z > .5 ? '#6a739f' : '#363b5c'; c.fillRect(Math.floor(s.x), Math.floor(s.y), 1, 1); }
+  // the fleet marches, faster as it shrinks
+  const total = 5 * Math.floor((w - 90) / 19), pace = .10 + .55 * foes.length / total; if (foes.length && (beat -= dt) < 0) { beat = pace; step ^= 1; const lo = Math.min(...foes.map(f => f.x)), hi = Math.max(...foes.map(f => f.x)); if (dir > 0 && hi > w - 20 || dir < 0 && lo < 10) { dir = -dir; foes.forEach(f => f.y += 5); } else foes.forEach(f => f.x += 3 * dir); }
+  for (const f of foes) c.drawImage(f.k[step], f.x, f.y);
+  if (foes.length && R() < dt * (1.1 + wave * .1)) { const f = foes[Math.floor(R() * foes.length)]; bombs.push({ x: f.x + 5, y: f.y + 8, c: f.c }); }
+  // the pilot: dodges what comes near, otherwise lines up with an alien
+  const sy = 181;
+  if (ship.dead > 0) { if ((ship.dead -= dt) <= 0) { ship.x = w / 2; bombs = []; if (lives <= 0) { lives = 3; score = 0; wave = 0; start(w); } } }
+  else {
+    const near = bombs.filter(b => b.y > 118 && Math.abs(b.x - ship.x) < 13).sort((a, b) => b.y - a.y)[0]; let go = 0;
+    if (near) go = near.x >= ship.x ? -1 : 1; else if (foes.length) { const y = Math.max(...foes.map(f => f.y)), low = foes.filter(f => f.y >= y - 14), lead = 3 * dir / pace * (sy - y) / 190; const g = low.reduce((a, f) => Math.abs(f.x + 5 + lead - ship.x) < Math.abs(a.x + 5 + lead - ship.x) ? f : a), d = g.x + 5 + lead - ship.x; go = Math.abs(d) < 2 ? 0 : Math.sign(d); }
+    if (ship.x < 12) go = 1; if (ship.x > w - 12) go = -1; ship.x += go * 78 * dt;
+    if ((ship.gun -= dt) < 0 && foes.length) { ship.gun = .30; shots.push({ x: Math.round(ship.x), y: sy - 3 }); }
+    c.fillStyle = '#e8f0ff'; SHIP.forEach((r, y) => [...r].forEach((v, x) => { if (v === '#') { c.fillStyle = y > 5 ? '#5cc8ff' : y < 3 ? '#ff5d73' : '#e8f0ff'; c.fillRect(Math.round(ship.x) - 6 + x, sy + y, 1, 1); } })); c.fillStyle = R() < .5 ? '#ffb14a' : '#ffe95c'; c.fillRect(Math.round(ship.x) - 1, sy + 8, 3, 1 + Math.floor(R() * 3));
+  }
+  for (const s of shots) { s.y -= 190 * dt; c.fillStyle = '#fff6b0'; c.fillRect(s.x, Math.floor(s.y), 1, 5); const f = foes.find(f => s.x >= f.x - 1 && s.x <= f.x + 11 && s.y >= f.y && s.y <= f.y + 9); if (f) { foes.splice(foes.indexOf(f), 1); s.y = -9; score += f.v; best = Math.max(best, score); boom(f.x + 5, f.y + 4, f.c); if (!foes.length) pause = 1.8; } }
+  shots = shots.filter(s => s.y > -6);
+  for (const b of bombs) { b.y += (52 + wave * 3) * dt; c.fillStyle = b.c; const z = Math.floor(b.y / 3) % 2; c.fillRect(Math.floor(b.x) + z, Math.floor(b.y), 1, 2); c.fillRect(Math.floor(b.x) + 1 - z, Math.floor(b.y) + 2, 1, 2); if (!(ship.dead > 0) && Math.abs(b.x - ship.x) < 6 && b.y > sy - 2 && b.y < sy + 7) { ship.dead = 1.6; lives--; b.y = 999; boom(ship.x, sy + 3, '#e8f0ff', 45); } }
+  bombs = bombs.filter(b => b.y < H);
+  for (const b of bits) { b.t -= dt; b.x += b.vx * dt; b.y += b.vy * dt; c.fillStyle = b.t < .18 ? '#8a4a4a' : b.col; c.fillRect(Math.floor(b.x), Math.floor(b.y), 1, 1); } bits = bits.filter(b => b.t > 0);
+  if (!foes.length && (pause -= dt) < 0) start(w); if (foes.some(f => f.y > 165)) { lives = 3; wave = 0; score = 0; start(w); }
+  c.font = '8px "MS Gothic",Consolas,monospace'; c.textBaseline = 'top'; const n = v => String(v).padStart(5, '0'); c.fillStyle = '#ff5d73'; c.fillText('SCORE', 10, 5); c.fillText('BEST', w / 2 - 28, 5); c.fillText('WAVE', w - 52, 5); c.fillStyle = '#e8f0ff'; c.fillText(n(score), 36, 5); c.fillText(n(best), w / 2 - 6, 5); c.fillText(String(wave), w - 28, 5);
+  c.fillStyle = '#5cc8ff'; c.fillRect(0, 193, w, 1); for (let i = 0; i < lives; i++) { c.fillRect(10 + i * 10, 196, 7, 2); c.fillRect(13 + i * 10, 195, 1, 1); }
+}, { fps: 30, pixel: H });
+</script></body>

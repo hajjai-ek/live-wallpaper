@@ -1,0 +1,78 @@
+<!DOCTYPE html><meta charset="utf-8"><body><script src="../shader.js"></script><script>
+// A koi pond seen from above. The fish wander by themselves; now and then a drop falls.
+const N = 9, SIZE = i => .20 + .075 * ((i * 37 % 11) / 10);
+const fish = Array.from({ length: N }, (_, i) => ({ x: (Math.random() - .5) * 2.6, y: (Math.random() - .5) * 1.4, a: Math.random() * 6.3, turn: 0, v: .10, ph: i * 2, want: 0 }));
+runShader(`
+uniform vec4 uF[9]; uniform vec2 uS[9]; uniform vec4 uDrop[3];
+float width(float u){ float s=clamp((u+.80)/1.80,0.,1.); return .50*pow(s,.75)*pow(1.-s,.48)+.035*smoothstep(-.95,-.75,u)*step(u,.2); }
+vec3 into(vec2 p,int i){ // to the fish's own coordinates: x from tail (-1) to nose (1), y sideways, straightened
+  vec4 f=uF[i]; vec2 d=p-f.xy; float c=cos(f.z),s=sin(f.z); d=vec2(c*d.x+s*d.y,-s*d.x+c*d.y)/uS[i].x;
+  float k=(1.-d.x)*.5; d.y+=.16*k*k*sin(d.x*2.4+f.w)-uS[i].y*(d.x-.2)*(d.x-.2)*.22; return vec3(d,k); }
+vec4 koi(vec2 p,int i){
+  vec3 q=into(p,i); float u=q.x,y=q.y,ay=abs(y), px=2.5/iRes.y/uS[i].x, sd=float(i);
+  vec4 o=vec4(0);
+  vec3 base=vec3(.93,.90,.85), spot=vec3(.92,.27,.05); float kind=mod(sd,5.);
+  if(kind==1.){ base=vec3(.95,.62,.12); spot=vec3(.98,.80,.35); } if(kind==3.){ base=vec3(.90,.33,.07); spot=vec3(.95,.90,.84); } if(kind==4.) spot=vec3(.05,.05,.07);
+  // tail and side fins, thin enough to see through
+  float ft=(-.66-u)/.72; if(ft>0.&&ft<1.){ float w=.03+.30*ft, notch=.55+.45*smoothstep(0.,.22,ay); float a=smoothstep(px,-px,ay-w)*smoothstep(1.,.85,ft/notch); o=vec4(mix(base,vec3(1),.25)*(.75+.25*sin(y*90./(.4+ft))),a*.62); }
+  vec2 g=vec2(u-.36,ay-.20); g=rot(-.75)*g; float fin=length(g*vec2(1.,2.1)-vec2(-.13,.0))-.17; float fa=smoothstep(px,-px,fin)*.55; o=mix(o,vec4(base*.95*(.8+.2*sin(g.y*110.)),1.),fa*(1.-o.a)+0.); o.a=max(o.a,fa);
+  float w=width(u), b=smoothstep(px,-px,ay-w); if(b>0.&&u<1.&&u>-.95){
+    float r=clamp(y/max(w,.001),-1.,1.), z=sqrt(1.-r*r); vec2 sp=vec2(u*2.3+sd*7.,y*3.4+sd*3.);
+    float m=smoothstep(.50,.56,noise(sp)*.75+noise(sp*2.7)*.25); vec3 c=mix(base,spot,m); if(kind==0.||kind==2.) c=mix(c,spot,smoothstep(.10,.07,length(vec2(u-.62,y))));
+    if(kind==2.) c=mix(c,vec3(.05,.05,.07),smoothstep(.63,.68,noise(sp*1.9+20.)));
+    vec2 sc=vec2(u*26.,y*30.); sc.x+=.5*step(1.,mod(floor(sc.y),2.)); float sca=length(sc-floor(sc)-.5); c*=1.-.10*smoothstep(.3,.6,sca)*smoothstep(.55,.4,u);
+    c*=.50+.58*z+.10*r; c+=.30*pow(z,14.)*(.6+.4*noise(vec2(u*20.,sd)));
+    c=mix(c,vec3(.02),smoothstep(.022,.014,length(vec2(u-.80,ay-w*.72))));                                  // eyes
+    c=mix(c,mix(base,vec3(1),.2)*.8,smoothstep(.014,.004,ay-.012*(1.+u))*smoothstep(-.45,-.3,u)*smoothstep(.35,.2,u)*.6); // back fin
+    o=mix(o,vec4(c,1),b); o.a=max(o.a,b); }
+  return o;
+}
+float shade(vec2 p,int i){ vec3 q=into(p,i); float w=width(q.x)+.01; return smoothstep(.09,-.05,abs(q.y)-w)*smoothstep(-1.2,-.8,q.x)*smoothstep(1.08,.95,q.x); }
+float ripple(vec2 p){ float h=0.; for(int i=0;i<3;i++){ float r=length(p-uDrop[i].xy), a=uDrop[i].z; h+=sin((r-a*.32)*70.)*exp(-abs(r-a*.32)*16.)*exp(-a*.9)*step(.001,a); } return h; }
+float caust(vec2 p){ float t=iTime*.55; mat2 m=mat2(-.85,-.53,.53,-.85); float s=9.; for(int i=0;i<3;i++){ p=m*p*1.25+t*.13; vec2 q=p*3.2; vec2 id=floor(q), f=q-id; float d=9.; for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){ vec2 g=vec2(x,y); vec2 o=g+.5+.4*sin(t+6.28*hash2(id+g))-f; d=min(d,dot(o,o)); } s=min(s,d+.0); if(i==1) break; } return pow(clamp(sqrt(s),0.,1.),3.); }
+vec4 pad(vec2 p,vec3 k,float a){ // lily pad: place, size, where its notch points
+  vec2 d=p-k.xy; float r=length(d)/k.z, an=atan(d.y,d.x)-a; an=an-2.*PI*floor(an/(2.*PI)+.5); float ed=1.+.025*sin(an*7.+k.x*9.);
+  float m=smoothstep(.012/k.z*.3,-.012/k.z*.3,r-ed)*smoothstep(-.01,.02,abs(an)-.20*smoothstep(.02,.4,r));
+  float v=abs(sin(an*8.)); vec3 c=mix(vec3(.10,.27,.07),vec3(.20,.42,.11),noise(d*14./k.z*.2+k.xy*5.))*(.75+.35*r)+vec3(.10,.13,.04)*smoothstep(.10,.0,v)*(1.-r)*.9;
+  c=mix(c,vec3(.36,.22,.08),smoothstep(.90,1.,r)*.6); return vec4(c*(1.+.25*dot(d/k.z,normalize(vec2(-.6,.8)))),m); }
+vec4 still(vec2 p){ // the pebbles on the bottom
+  vec2 g=p*7., id=floor(g), f=g-id, o1=vec2(0); float d=9.,b=0.; for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){ vec2 k=vec2(x,y), o=k+.2+.6*hash2(id+k)-f; float dd=length(o); if(dd<d){ d=dd; b=hash(id+k+3.); o1=o; } }
+  vec3 c=mix(vec3(.050,.115,.110),vec3(.13,.17,.13),b)*(.55+.6*smoothstep(.62,.1,d))*(1.+.35*dot(o1,vec2(.6,-.8)));
+  return vec4(mix(c,vec3(.02,.085,.095),.45+.2*fbm(p*1.5)),1); }
+vec3 scene(vec2 uv){
+  float e=.004, h=ripple(uv); vec2 slope=vec2(ripple(uv+vec2(e,0))-h,ripple(uv+vec2(0,e))-h)/e;
+  vec2 wob=vec2(noise(uv*3.+iTime*.35),noise(uv*3.+9.-iTime*.31))-.5; vec2 p=uv+wob*.018+slope*.0009;
+  vec3 c=texture(uStill,vec2(p.x/iAspect,p.y)*.5+.5).rgb;
+  for(int i=0;i<9;i++){ if(dot(p-uF[i].xy,p-uF[i].xy)>.16) continue; c*=1.-.55*shade(p+vec2(-.035,.05),i); }
+  float ca=caust(p*.55); c+=vec3(.16,.30,.24)*ca*.75;
+  for(int i=0;i<9;i++){ vec2 d=p-uF[i].xy; if(dot(d,d)>uS[i].x*uS[i].x*2.2) continue; vec4 f=koi(p,i); c=mix(c,f.rgb*vec3(.86,.96,.94)*(.80+.35*ca),f.a*.96); }
+  c=mix(c,vec3(.02,.09,.10),.10);
+  vec3 P[7]=vec3[7](vec3(-1.45,.62,.25),vec3(-1.12,.83,.17),vec3(-1.62,.22,.15),vec3(1.38,-.66,.27),vec3(1.02,-.86,.18),vec3(1.66,-.26,.16),vec3(.55,.88,.20));
+  for(int i=0;i<7;i++){ vec3 k=P[i]; k.xy+=.012*vec2(sin(iTime*.3+k.x*5.),cos(iTime*.26+k.y*7.)); vec2 d=uv-k.xy; if(dot(d,d)>k.z*k.z*2.2) continue;
+    c*=1.-.5*smoothstep(1.15,.75,length(uv+vec2(-.03,.045)-k.xy)/k.z); vec4 q=pad(uv+slope*.0003,k,k.x*3.+.05*sin(iTime*.2+k.y)); c=mix(c,q.rgb,q.a); }
+  for(int i=0;i<2;i++){ vec2 d=uv-(i==0?vec2(-1.27,.68):vec2(1.22,-.72)); float r=length(d)*(i==0?8.:7.); if(r>1.1) continue; // water lilies
+    for(int l=0;l<3;l++){ float fl=float(l), n=9.-fl*1.5, a=atan(d.y,d.x)+fl*.4, s=a/(2.*PI)*floor(n); s=abs(s-floor(s)-.5)*2.; float R=(1.-.27*fl)*(1.-.55*pow(1.-s,1.6)*0.-.42*s*s); float m=smoothstep(.03,-.03,r-R);
+      c=mix(c,mix(vec3(.98,.80,.88),vec3(.93,.36,.58),smoothstep(.75,.0,r/R))*(.78+.1*fl+.2*r/R)*(1.-.25*smoothstep(.5,1.,s)),m); }
+    c=mix(c,vec3(1.,.78,.20),smoothstep(.20,.14,r)); }
+  c+=vec3(.55,.65,.65)*pow(max(0.,dot(normalize(vec3(-slope*.05-wob*.35,1.)),normalize(vec3(-.35,.5,1.)))),60.)*.05+max(dot(slope,vec2(-.6,.8)),0.)*.0035;
+  c*=1.-.20*dot(uv*.6,uv*.6); return pow(1.-exp(-c*2.1),vec3(.80));
+}`, {
+  fps: 30, still: { scale: .6, linear: true },
+  frame(set, t, dt, asp) {
+    for (let i = 0; i < N; i++) {
+      const f = fish[i], S = SIZE(i);
+      if ((f.next = (f.next || 0) - dt) <= 0) { f.next = 2 + Math.random() * 5; f.want = (Math.random() - .5) * .9; f.goal = .05 + Math.random() * .12; }
+      let want = f.want; const out = Math.max(Math.abs(f.x) / (asp * .92), Math.abs(f.y) / .86); // turn back before leaving
+      const turnTo = (x, y) => Math.sin(Math.atan2(y - f.y, x - f.x) - f.a);
+      if (out > 1) want = 1.3 * Math.sign(turnTo(0, 0) || 1);
+      for (const o of fish) if (o !== f) { const d = Math.hypot(o.x - f.x, o.y - f.y); if (d < S * 1.7) want -= turnTo(o.x, o.y) * (1.7 - d / S) * .9; }
+      f.turn += (want - f.turn) * Math.min(1, dt * 1.4); f.v += (f.goal + Math.abs(f.turn) * .03 - f.v) * Math.min(1, dt);
+      f.a += f.turn * dt; f.x += Math.cos(f.a) * f.v * dt; f.y += Math.sin(f.a) * f.v * dt; f.ph += dt * (1.8 + f.v * 34);
+    }
+    set('uF', fish.flatMap(f => [f.x, f.y, f.a, f.ph % (Math.PI * 200)]), 4); set('uS', fish.flatMap((f, i) => [SIZE(i), f.turn]), 2);
+    for (const d of drops) if ((d.a += dt) > d.end) Object.assign(d, { x: (Math.random() * 2 - 1) * asp, y: Math.random() * 2 - 1, a: 0, end: 6 + Math.random() * 9 });
+    set('uDrop', drops.flatMap(d => [d.x, d.y, d.a, 0]), 4);
+  }
+});
+var drops = [{ x: .3, y: .1, a: .8, end: 7 }, { x: -.6, y: -.4, a: 2, end: 11 }, { x: 1, y: .5, a: 4, end: 9 }];
+</script></body>

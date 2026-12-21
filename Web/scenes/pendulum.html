@@ -1,0 +1,29 @@
+<!DOCTYPE html><meta charset="utf-8"><body><script src="../sketch.js"></script><script>
+// A pendulum wave. Each string is a little shorter than the one before, just enough to swing a little faster; every 110 seconds they all meet again.
+const N = 21, TAU = Math.PI * 2, CYCLE = 110; let W = 0, Hh = 0, back, balls;
+const hue = i => `hsl(${(200 + i / N * 300) % 360} 85% 60%)`, dark = i => `hsl(${(200 + i / N * 300) % 360} 80% 20%)`;
+function build(w, h) {
+  W = w; Hh = h;
+  back = sheet(w, h, c => { const g = c.createLinearGradient(0, 0, 0, h); g.addColorStop(0, '#0d0e17'); g.addColorStop(.62, '#23243a'); g.addColorStop(.78, '#34344f'); g.addColorStop(.781, '#191a29'); g.addColorStop(1, '#0a0a12'); c.fillStyle = g; c.fillRect(0, 0, w, h); const q = c.createRadialGradient(w / 2, h * .5, 0, w / 2, h * .5, h * .9); q.addColorStop(0, 'rgba(150,150,230,.20)'); q.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = q; c.fillRect(0, 0, w, h); });
+  const S = Math.round(h * .16); // the biggest ball on the screen
+  balls = Array.from({ length: N }, (_, i) => sheet(S, S, c => { const r = S / 2 - 1; let g = c.createRadialGradient(S * .36, S * .30, 0, S * .46, S * .46, r * 1.12); g.addColorStop(0, '#fff'); g.addColorStop(.12, hue(i)); g.addColorStop(.55, hue(i)); g.addColorStop(1, dark(i)); c.fillStyle = g; c.beginPath(); c.arc(S / 2, S / 2, r, 0, TAU); c.fill(); g = c.createRadialGradient(S * .5, S * .92, 0, S * .5, S * .92, r); g.addColorStop(0, 'rgba(160,165,220,.45)'); g.addColorStop(1, 'rgba(160,165,220,0)'); c.fillStyle = g; c.beginPath(); c.arc(S / 2, S / 2, r, 0, TAU); c.fill(); }));
+}
+sketch((c, w, h, t) => {
+  if (w !== W || h !== Hh) build(w, h);
+  c.drawImage(back, 0, 0);
+  const turn = -.95 + .13 * Math.sin(t * .05), cs = Math.cos(turn), sn = Math.sin(turn), F = h * 2.35;
+  const P = (x, y, z) => { const X = x * cs + z * sn, Z = -x * sn + z * cs + 8.8, k = F / Z; return [w / 2 + X * k, h * .45 - (y - .12) * k, k]; }; // to the screen
+  const floor = -1.02, top = 1.18, list = [];
+  for (let i = 0; i < N; i++) { const z = (i / (N - 1) - .5) * 5.2, n = 40 + i, a = .50 * Math.cos(t / CYCLE * n * TAU), L = 1.88 * (40 / n) ** 2; list.push({ i, z, x: Math.sin(a) * L, y: top - Math.cos(a) * L }); }
+  const edge = z => { const a = P(-1, top, z), b = P(1, top, z); return [a, b]; };
+  // legs and beams of the frame, with their reflection
+  const beam = (a, b, wd, col) => { const p = P(...a), q = P(...b); c.strokeStyle = col; c.lineWidth = wd * (p[2] + q[2]) / 2; c.lineCap = 'round'; c.beginPath(); c.moveTo(p[0], p[1]); c.lineTo(q[0], q[1]); c.stroke(); };
+  const frame = (z, m) => { const fy = y => m ? 2 * floor - y : y; beam([-.95, fy(floor), z], [0, fy(top), z], .045, m ? '#22222f' : '#585b70'); beam([.95, fy(floor), z], [0, fy(top), z], .045, m ? '#22222f' : '#6d7088'); };
+  const draw = m => { frame(3, m); const fy = y => m ? 2 * floor - y : y; beam([0, fy(top), -3], [0, fy(top), 3], .05, m ? '#22222f' : '#7b7f99');
+    for (const b of [...list].reverse()) { const a = P(0, fy(top), b.z), p = P(b.x, fy(b.y), b.z), r = .125 * p[2]; c.strokeStyle = m ? 'rgba(170,175,210,.10)' : 'rgba(205,210,240,.45)'; c.lineWidth = Math.max(1, .006 * p[2]); c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(p[0], p[1]); c.stroke(); c.globalAlpha = m ? .20 : 1; c.drawImage(balls[b.i], p[0] - r, p[1] - r, r * 2, r * 2); c.globalAlpha = 1; }
+    frame(-3, m); };
+  draw(true);
+  for (const b of list) { const p = P(b.x, floor, b.z), r = .15 * p[2]; c.fillStyle = 'rgba(0,0,0,.28)'; c.beginPath(); c.ellipse(p[0], p[1], r, r * .28, 0, 0, TAU); c.fill(); }
+  draw(false);
+}, { fps: 60 });
+</script></body>

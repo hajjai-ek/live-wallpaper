@@ -1,0 +1,47 @@
+<!DOCTYPE html><meta charset="utf-8"><body><script src="../shader.js"></script><script>
+// A lighthouse on a cliff in a night storm: turning beam, heavy sea, rain, and lightning now and then.
+const bolt = { wait: 3, age: 9, x: 0, seed: 1 };
+runShader(`
+uniform vec4 uBolt; // place, seed, brightness, how far down it has come
+uniform vec2 uBeam; // the beam's direction seen from above
+const vec2 LAMP=vec2(.98,.335);
+float cliff(float x){ return -.27-.55*smoothstep(.62,.40,x)-1.2*smoothstep(.42,.20,x)+.05*noise(vec2(x*9.,1.))+.022*noise(vec2(x*31.,2.)); }
+vec3 scene(vec2 uv){
+  float t=iTime, hor=-.34, fl=uBolt.z; vec2 p=uv;
+  float n=fbm(vec2(p.x*1.1-t*.030,p.y*2.3+t*.006)), m=fbm(vec2(p.x*2.3-t*.055+n*1.4,p.y*4.2+3.));
+  vec3 c=mix(vec3(.040,.055,.080),vec3(.010,.014,.026),smoothstep(hor,1.,p.y)); c=c*(.45+1.5*n*m*2.)+vec3(.030,.045,.060)*smoothstep(.45,.75,m)*n;
+  float near=exp(-abs(p.x-uBolt.x)*1.3); c+=vec3(.50,.58,.85)*fl*(.10+.62*near)*(.25+1.1*m*n*2.);
+  if(fl>.01&&p.y>hor){ // the lightning itself, with two side branches
+    float y=p.y, sd=uBolt.y; float x=uBolt.x+(noise(vec2(y*4.,sd))-.5)*.36+(noise(vec2(y*15.,sd+4.))-.5)*.09+(noise(vec2(y*48.,sd+8.))-.5)*.025;
+    float on=smoothstep(uBolt.w,uBolt.w+.03,y); float d=abs(p.x-x); c+=vec3(.75,.82,1.)*fl*on*(.0035/(d+.0022)+.018/(d+.06));
+    float b=.35-y; if(b>0.&&b<.42){ float xb=uBolt.x+(noise(vec2(1.4,sd))-.5)*.36+b*(.75*sign(fract(sd*.37)-.5))+(noise(vec2(y*17.,sd+13.))-.5)*.10; c+=vec3(.7,.8,1.)*fl*on*.0018/(abs(p.x-xb)+.0025)*(1.-b/.42); } }
+  // the beam: long and faint sideways, a flare when it points at us
+  vec2 e=p-LAMP; float side=uBeam.x, front=max(uBeam.y,-uBeam.y*.975); // the lamp has two beams, so it flares twice a turn
+  for(int k=0;k<2;k++){ float s=k==0?1.:-1.; float x=e.x*sign(side)*s, len=abs(side)*3.4+.02; if(x>0.){ float wd=.010+x*.085; float v=exp(-pow((e.y+x*.035)/wd,2.)); c+=vec3(1.,.90,.62)*v*smoothstep(len,0.,x)*(.42/(1.+x*2.2))*(.55+.75*n)*(k==0?1.:.55); } }
+  float lr=length(e); c+=vec3(1.,.88,.60)*(.010/(lr+.012)+.10*exp(-lr*4.5))*(.55+2.6*pow(front,24.));
+  // the sea: rows of waves, nearer ones bigger
+  if(p.y<hor+.09) for(int i=0;i<8;i++){
+    float z=float(i)/7., sc=mix(9.,1.5,pow(z,.6)), sp=t*mix(.25,.62,z); float x=p.x*sc+float(i)*7.3;
+    float w=noise(vec2(x-sp,float(i))); w=1.-abs(w*2.-1.); w=w*w*.75+.25*noise(vec2(x*2.7-sp*1.9,float(i)+5.)); float base=mix(hor,-1.12,pow(z,1.25)), H=base+w*mix(.022,.24,z)+.02*z*sin(t*.7+float(i));
+    float d=H-p.y; if(d<0.) continue; float sprd=mix(.012,.10,z);
+    vec3 s=mix(vec3(.020,.034,.046),vec3(.008,.024,.034),z)*(1.+1.2*exp(-d/sprd)); float foam=smoothstep(.62,.95,w)*exp(-d/(sprd*.45))*(.35+.65*noise(vec2(x*9.,d*70.-t)));
+    s+=vec3(.30,.38,.42)*foam*(.45+.35*z)*(1.+3.*fl); s+=vec3(.35,.42,.60)*fl*exp(-d/sprd)*.28*(.4+near);
+    float refl=exp(-pow((p.x-LAMP.x)*1.6,2.))*noise(vec2(p.x*30.,p.y*90.+t*2.)); s+=vec3(1.,.80,.48)*refl*(.05+.45*pow(front,10.))*exp(-d/sprd*.6)*(1.-z*.6);
+    c=s; }
+  float cy=cliff(p.x); if(p.y<cy&&p.x>.2){ float g=fbm(vec2(p.x*7.,p.y*13.)); float d=cy-p.y; c=vec3(.018,.021,.026)*(.35+1.5*g)+vec3(.03,.045,.028)*exp(-d*38.)+vec3(.35,.42,.6)*fl*(.05+.18*g*exp(-d*5.));
+    float sp=noise(vec2(p.x*13.,t*1.4))*noise(vec2(p.x*41.+p.y*20.,p.y*30.-t*4.)); c+=vec3(.40,.48,.52)*sp*smoothstep(-.42,-.85,p.y)*smoothstep(.85,.3,p.x)*.55; }
+  // the tower
+  vec2 q=p-vec2(LAMP.x,-.26); float hw=mix(.066,.040,clamp(q.y/.52,0.,1.));
+  if(q.y>-.05&&q.y<.52&&abs(q.x)<hw){ float x=q.x/hw, sh=.30+.70*sqrt(1.-x*x)*(x<0.?1.:.62); vec3 k=mod(floor(q.y/.104),2.)<1.?vec3(.50,.50,.50):vec3(.42,.055,.045); c=k*sh*(.16+1.5*fl)*(1.-.25*noise(q*vec2(60.,25.))); vec2 wq=vec2(q.x+.006,mod(q.y,.208)-.15); if(abs(wq.x)<.008&&abs(wq.y)<.014) c=vec3(1.,.68,.26)*.9; }
+  if(abs(q.y-.525)<.008&&abs(q.x)<.058) c=vec3(.02)+.2*fl; if(q.y>.533&&q.y<.565&&abs(q.x)<.056&&(fract(q.x*90.)<.2||q.y>.560)) c=vec3(.025)+.2*fl;
+  if(q.y>.533&&q.y<.632&&abs(q.x)<.030){ c=vec3(1.,.86,.52)*(.55+.9*exp(-lr*32.)+1.6*pow(front,8.)); if(abs(fract(q.x*50.+.5)-.5)<.07) c*=.25; }
+  if(q.y>=.632&&q.y<.632+.045*(1.-abs(q.x)/.042)) c=vec3(.10,.018,.015)*(1.+4.*fl);
+  vec2 hq=p-vec2(1.24,-.215); if(abs(hq.x)<.092&&hq.y<.075&&hq.y>-.07) { c=vec3(.085,.085,.09)*(1.+4.*fl); if(abs(hq.y-.018)<.018&&abs(abs(hq.x)-.042)<.016) c=vec3(1.,.62,.22)*.95; } if(hq.y>=.075&&hq.y<.075+.065*(1.-abs(hq.x)/.108)) c=vec3(.050,.022,.020)*(1.+4.*fl); // the keeper's house
+  for(int k=0;k<2;k++){ float s=k==0?30.:55.; vec2 g=vec2((p.x+p.y*.24)*s,p.y*s*.075+t*(5.2-float(k))); vec2 id=floor(g); vec2 f=g-id; float h=hash(id+float(k)*31.); c+=vec3(.42,.50,.60)*step(.80,h)*smoothstep(.10,.0,abs(f.x-.5))*smoothstep(0.,.3,f.y)*smoothstep(1.,.6,f.y)*(k==0?.085:.05)*(1.+3.5*fl); }
+  c*=1.-.14*dot(uv*.6,uv*.6); return pow(1.-exp(-c*2.2),vec3(.82));
+}`, { fps: 30, scale: .75, frame(set, t, dt) {
+  bolt.age += dt; if ((bolt.wait -= dt) < 0) { bolt.wait = 5 + Math.random() * 13; bolt.age = 0; bolt.x = Math.random() * 2.1 - 1.55; bolt.seed = Math.random() * 90 + 1; }
+  const a = bolt.age, k = a < .9 ? Math.exp(-a * 5) * (.55 + .45 * Math.cos(a * 42)) + (a > .28 ? .6 * Math.exp(-(a - .28) * 9) : 0) : 0;
+  set('uBolt', bolt.x, bolt.seed, k, 1 - Math.min(1, a / .09) * 1.36); set('uBeam', Math.sin(t * .75), Math.cos(t * .75));
+} });
+</script></body>

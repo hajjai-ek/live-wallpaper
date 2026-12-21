@@ -1,0 +1,34 @@
+<!DOCTYPE html><meta charset="utf-8"><body><script src="../shader.js"></script><script>
+// Digital rain in three depths. The characters come from a small sheet of 64 drawn with a normal font.
+const glyphs = document.createElement('canvas'); glyphs.width = 1024; glyphs.height = 256;
+{
+  const c = glyphs.getContext('2d'), set = 'アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワン0123456789Z:.=*+-<>¦';
+  c.fillStyle = '#000'; c.fillRect(0, 0, 1024, 256); c.fillStyle = '#fff'; c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.font = '600 50px "MS Gothic","Yu Gothic",Consolas,monospace';
+  for (let i = 0; i < 64; i++) c.fillText(set[i % set.length], (i % 16) * 64 + 32, (i >> 4) * 64 + 34);
+}
+runShader(`
+uniform sampler2D uTex;
+vec3 layer(vec2 uv,float rows,float seed){
+  vec2 g=uv*vec2(rows*1.2,rows); vec2 id=floor(g), f=g-id;
+  float h=hash(vec2(id.x,seed)), h2=hash(vec2(id.x+.5,seed+3.));
+  float len=mix(10.,30.,h2), period=len+mix(3.,rows*1.1,h);
+  float age=mod(id.y+floor(iTime*mix(5.,15.,h)+h*300.),period);     // how many steps ago the drop passed this place
+  if(age>len) return vec3(0);
+  float b=pow(1.-age/len,1.4), change=floor(iTime*mix(.3,3.,hash(id+seed))+h2*9.);
+  float n=floor(hash(id+vec2(change*1.7,seed))*64.); vec2 cell=vec2(mod(n,16.),floor(n/16.));
+  f.x=1.-f.x;                                                        // mirrored, as in the film
+  float lod=max(0.,log2(64.*2.*rows/iRes.y));
+  float ink=textureLod(uTex,(cell+clamp(f,.02,.98))/vec2(16.,4.),lod).r, glow=textureLod(uTex,(cell+f)/vec2(16.,4.),4.5).r;
+  float head=step(age,.5);
+  vec3 c=mix(vec3(.03,.80,.24),vec3(.75,1.,.85),head)*ink*(b+head*.6);
+  return c+vec3(.0,.42,.13)*glow*(b*.55+head*1.1);
+}
+vec3 scene(vec2 uv){
+  vec3 c=vec3(.0,.012,.006);
+  c+=layer(uv+vec2(iMouse.x*.006,0.),27.,7.)*.22;
+  c+=layer(uv+vec2(.31+iMouse.x*.014,0.),17.,3.)*.42;
+  c+=layer(uv+vec2(.77+iMouse.x*.03,0.),10.,1.);
+  return c*(1.-.14*dot(uv*.7,uv*.7));
+}`, { canvas: glyphs });
+</script></body>

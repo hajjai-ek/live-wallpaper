@@ -1,0 +1,46 @@
+<!DOCTYPE html><meta charset="utf-8"><body><script src="../shader.js"></script><script src="sci.js"></script><script>
+// An atom: a nucleus of protons and neutrons, with electrons racing round tilted orbits and leaving trails.
+// Everything is worked out exactly (ray against sphere, ray against orbit plane), so nothing flickers.
+runShader(SCI + `
+const vec3 C=vec3(.95,0.,0.);
+mat3 orbit(int i){ float a=float(i)*2.094+.3, b=.9+float(i)*.35;
+  mat3 ry=mat3(cos(a),0.,-sin(a),0.,1.,0.,sin(a),0.,cos(a)), rx=mat3(1.,0.,0.,0.,cos(b),sin(b),0.,-sin(b),cos(b)); return ry*rx; }
+vec3 turn(vec3 p){ p.xz*=rot(iTime*.10); p.yz*=rot(.3); return p; }
+float hitSphere(vec3 ro,vec3 rd,vec3 c,float r){ vec3 oc=ro-c; float b=dot(oc,rd), k=b*b-dot(oc,oc)+r*r; if(k<0.) return -1.; float t=-b-sqrt(k); return t>0.?t:-1.; }
+// the nucleus: one in the middle and a packed shell around it
+vec3 nucleon(int i){ if(i==0) return vec3(0.);
+  float k=float(i-1), n=13., y=1.-2.*(k+.5)/n, r=sqrt(1.-y*y), a=k*2.39996;
+  vec3 p=vec3(cos(a)*r,y,sin(a)*r)*.17; p.xy*=rot(iTime*.25); return p; }
+float orbitR(int i){ return 1.12+.07*float(i); }
+float elAngle(int i){ return iTime*(1.1+.27*float(i))+float(i)*2.3; }
+vec3 electron(int i){ float a=elAngle(i), R=orbitR(i); return transpose(orbit(i))*vec3(cos(a)*R,0.,sin(a)*R); }
+vec3 scene(vec2 uv){
+  vec3 accent=vec3(.55,.55,1.);
+  vec3 col=sciBack(uv,vec3(.10,.06,.26),vec3(.012,.01,.04),accent);
+  vec3 ro=vec3(0.,0.,-3.4), rd=normalize(vec3(uv,1.75));
+  vec3 O=turn(ro-C), D=turn(rd);
+  // soft glow of the nucleus
+  vec3 toC=-O; float tc=max(dot(toC,D),0.), dc=length(toC-D*tc);
+  col+=vec3(1.,.5,.7)*exp(-dc*dc*7.)*.35;
+  // nearest solid thing: a nucleon or an electron
+  float tb=1e9; vec3 nb=vec3(0,0,-1), base=vec3(1.); bool isE=false;
+  for(int i=0;i<14;i++){ vec3 c=nucleon(i); float t=hitSphere(O,D,c,.115);
+    if(t>0.&&t<tb){ tb=t; nb=normalize(O+D*t-c); base=hash(vec2(float(i),5.))>.5?vec3(1.,.42,.52):vec3(.62,.72,1.); } }
+  for(int i=0;i<3;i++){ vec3 e=electron(i); float t=hitSphere(O,D,e,.048);
+    if(t>0.&&t<tb){ tb=t; nb=normalize(O+D*t-e); base=vec3(1.6,1.8,2.2); isE=true; } }
+  // orbit lines with trails, where the ray crosses each orbit's plane
+  for(int i=0;i<3;i++){
+    mat3 M=orbit(i); vec3 o=M*O, d=M*D; if(abs(d.y)<1e-4) continue; float tp=-o.y/d.y;
+    if(tp<0.||tp>tb) continue;
+    vec3 P=o+d*tp; float dist=abs(length(P.xz)-orbitR(i)), ang=atan(P.z,P.x);
+    float behind=mod(elAngle(i)-ang,2.*PI);
+    float w=min(1./max(abs(d.y),.18),3.);
+    col+=accent*(exp(-dist*dist*5000.)*.45+exp(-dist*dist*200.)*.04)*(.35+2.2*exp(-behind*1.3))*w;
+  }
+  // electron halos
+  for(int i=0;i<3;i++){ vec3 e=electron(i)-O; float te=dot(e,D); if(te<0.||te>tb+.05) continue; float de=length(e-D*te);
+    col+=vec3(.55,.75,1.)*(exp(-de*de*900.)*.8+exp(-de*de*60.)*.08); }
+  if(tb<1e8) col=mix(col,glass(base,nb,-D,accent)+(isE?vec3(.7,.85,1.2):vec3(.06,.03,.05)),.95);
+  return sciTone(col);
+}`, { scale: .6 });
+</script></body>

@@ -1,0 +1,47 @@
+<!DOCTYPE html><meta charset="utf-8"><body><script src="../shader.js"></script><script src="sci.js"></script><script>
+// A caffeine molecule (the one in your coffee), as a glossy ball-and-stick model turning slowly in the dark.
+// Atom positions follow its real ring layout: a six-ring fused with a five-ring, two oxygens and three methyl groups.
+runShader(SCI + `
+const int NA=24, NB=25;
+// x, y, z, element (0 C, 1 N, 2 O, 3 H)
+const vec4 A[NA]=vec4[NA](
+  vec4(.866,-.5,0,0), vec4(.866,.5,0,0), vec4(0,1,0,0), vec4(-.866,.5,0,1), vec4(-.866,-.5,0,0), vec4(0,-1,0,1), // C4 C5 C6 N1 C2 N3
+  vec4(1.817,.809,0,1), vec4(2.405,0,0,0), vec4(1.817,-.809,0,1),                                           // N7 C8 N9
+  vec4(0,2.2,0,2), vec4(-1.906,-1.1,0,2),                                                                   // O on C6, O on C2
+  vec4(-1.906,1.1,0,0), vec4(0,-2.2,0,0), vec4(2.13,1.98,0,0),                                              // methyl carbons
+  vec4(3.5,0,0,3),                                                                                          // H on C8
+  vec4(-2.0,1.85,.75,3), vec4(-2.0,1.85,-.75,3), vec4(-2.85,.75,0,3),                                       // methyl hydrogens
+  vec4(.75,-2.6,.75,3), vec4(-.75,-2.6,.75,3), vec4(0,-2.65,-.95,3),
+  vec4(1.55,2.75,.6,3), vec4(3.15,2.25,.1,3), vec4(2.0,2.4,-.95,3));
+const ivec2 B[NB]=ivec2[NB](ivec2(0,1),ivec2(1,2),ivec2(2,3),ivec2(3,4),ivec2(4,5),ivec2(5,0),ivec2(1,6),ivec2(6,7),ivec2(7,8),ivec2(8,0),
+  ivec2(2,9),ivec2(4,10),ivec2(3,11),ivec2(5,12),ivec2(6,13),ivec2(7,14),ivec2(11,15),ivec2(11,16),ivec2(11,17),ivec2(12,18),ivec2(12,19),ivec2(12,20),
+  ivec2(13,21),ivec2(13,22),ivec2(13,23));
+const float S=.29; const vec3 C=vec3(.95,0.,0.);
+vec3 local(vec3 p){ p-=C; p.xz*=rot(iTime*.16); p.yz*=rot(sin(iTime*.11)*.5+.35); p.xy*=rot(.4); return p/S+vec3(-.8,0.,0.); }
+float rad(float e){ return e<.5?.36:e<1.5?.34:e<2.5?.33:.20; }
+vec2 map(vec3 p){
+  vec3 q=local(p); float d=1e9, m=0.;
+  for(int i=0;i<NA;i++){ float s=length(q-A[i].xyz)-rad(A[i].w); if(s<d){ d=s; m=A[i].w; } }
+  for(int i=0;i<NB;i++){ vec3 a=A[B[i].x].xyz, b=A[B[i].y].xyz, pa=q-a, ba=b-a; float h=clamp(dot(pa,ba)/dot(ba,ba),0.,1.);
+    float s=length(pa-ba*h)-.09; if(s<d){ d=s; m=4.; } }
+  return vec2(d*S,m);
+}
+vec3 scene(vec2 uv){
+  vec3 accent=vec3(.40,.70,1.);
+  vec3 col=sciBack(uv,vec3(.04,.11,.24),vec3(.006,.015,.045),accent);
+  vec3 ro=vec3(0.,0.,-3.4), rd=normalize(vec3(uv,1.75));
+  vec3 oc=ro-C; float b=dot(oc,rd), k=b*b-dot(oc,oc)+2.1; // only march near the molecule
+  if(k>0.){
+    float t=max(-b-sqrt(k),0.), t1=-b+sqrt(k), glow=0.; vec2 h; bool hit=false;
+    for(int i=0;i<90;i++){ h=map(ro+rd*t); glow+=exp(-max(h.x,0.)*30.)*.010; if(h.x<.001){ hit=true; break; } t+=h.x*.8; if(t>t1) break; }
+    col+=accent*glow*.7;
+    if(hit){
+      vec3 p=ro+rd*t; vec2 e=vec2(.001,-.001);
+      vec3 n=normalize(e.xyy*map(p+e.xyy).x+e.yyx*map(p+e.yyx).x+e.yxy*map(p+e.yxy).x+e.xxx*map(p+e.xxx).x);
+      vec3 base=h.y<.5?vec3(.42,.46,.52):h.y<1.5?vec3(.30,.48,1.):h.y<2.5?vec3(1.,.28,.30):h.y<3.5?vec3(.92,.94,.98):vec3(.62,.70,.80);
+      col=mix(col,glass(base,n,-rd,accent),.95);
+    }
+  }
+  return sciTone(col);
+}`, { scale: .6 });
+</script></body>

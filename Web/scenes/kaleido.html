@@ -1,0 +1,16 @@
+<!DOCTYPE html><meta charset="utf-8"><body><script src="../shader.js"></script><script>
+// A kaleidoscope: coloured glass between mirrors, lit from behind.
+runShader(`
+vec3 pal(float x){ x=fract(x)*5.; vec3 a=vec3(.05,.20,.42),b=vec3(.03,.42,.42),d=vec3(.92,.62,.20),e=vec3(.70,.13,.16),f=vec3(.36,.12,.38); return x<1.?mix(a,b,smoothstep(.6,1.,x)):x<2.?mix(b,d,smoothstep(1.6,2.,x)):x<3.?mix(d,e,smoothstep(2.6,3.,x)):x<4.?mix(e,f,smoothstep(3.6,4.,x)):mix(f,a,smoothstep(4.6,5.,x)); }
+vec3 scene(vec2 uv){
+  float t=iTime*.05; vec2 p=uv; float r0=length(p), a=atan(p.y,p.x)+t*.5, n=PI/8.; a=abs(mod(a,2.*n)-n); p=r0*vec2(cos(a),sin(a)); // 16 mirrored slices
+  vec2 q=rot(t*1.3)*(p*3.1)+vec2(1.6*sin(t*1.7),1.6*cos(t*1.1))+20., id=floor(q), f=q-id, bk=vec2(0); float d1=9., d2=9.; vec2 b1=vec2(0);
+  for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){ vec2 g=vec2(x,y), h=hash2(id+g); vec2 o=g+.5+.42*sin(iTime*.22+6.28*h)-f; float d=dot(o,o); if(d<d1){ d2=d1; d1=d; bk=id+g; b1=o; } else if(d<d2) d2=d; }
+  float e=sqrt(d2)-sqrt(d1), h=hash(bk+3.3), px=9./iRes.y;
+  vec3 c=pal(h+t*.35+r0*.12); c=c*1.35*(.55+.65*smoothstep(.75,.0,sqrt(d1)));
+  c*=.80+.35*noise(q*5.+h*40.); c+=.30*pow(max(0.,1.-length(b1-vec2(.13,-.13))*3.2),2.);                     // thickness and a glint
+  c=mix(vec3(.018,.014,.022),c,smoothstep(.028,.028+px+.02,e)); c+=vec3(.75,.60,.32)*smoothstep(.02,.0,abs(e-.036))*.14;  // the lead between the panes
+  float ring=abs(sin(r0*9.-t*4.)); c*=.86+.22*ring; c*=1.10-.42*r0*r0*.45; c+=vec3(1.,.92,.75)*.05/(r0*r0*9.+.09);
+  return pow(clamp(c,0.,1.),vec3(.92));
+}`, { fps: 30 });
+</script></body>

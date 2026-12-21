@@ -1,0 +1,415 @@
+<!DOCTYPE html><meta charset="utf-8">
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#000}canvas{position:fixed;inset:0;width:100vw;height:100vh}</style>
+<body><canvas style="visibility:hidden"></canvas><p style="position:fixed;inset:0;margin:auto;height:1.5em;text-align:center;font:18px Segoe UI,sans-serif;color:#7d8a99">Getting the valley ready&hellip;</p><script src="../common.js"></script><script src="../shader.js"></script><script>
+// A real-looking valley that follows the real clock: the Sun and Moon stand where they are in the sky right now,
+// the Moon has its real phase, the village windows light up in the evening, and the land changes with the seasons.
+// The landscape is ray-marched terrain (1 unit = 100 m) with sunlight, soft shadows, a lake that mirrors the
+// mountains and air that turns distant hills blue. Because it is costly and the view never moves, the land is drawn
+// into a picture a strip at a time and refreshed every few seconds; the sky, clouds and water shimmer run live.
+const cv = document.querySelector('canvas');
+const gl = cv.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'low-power' });
+gl.getExtension('EXT_color_buffer_float');
+
+const COMMON = `#version 300 es
+precision highp float;
+uniform vec2 uRes; uniform vec3 uSun, uMoon; uniform float uPhase, uWinter, uAutumn, uHome, uTime, uCov;
+uniform vec4 uHouses[6]; uniform vec4 uTrees[8];
+const mat2 m2=mat2(.8,-.6,.6,.8);
+float hash(vec2 p){ p=mod(p,4096.); vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
+float vn(vec2 p){ vec2 i=floor(p), f=p-i; f=f*f*(3.-2.*f);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y); }
+float fbm(vec2 p,int oct){ float s=0.,a=.5; for(int i=0;i<10;i++){ if(i>=oct) break; s+=a*vn(p); p=m2*p*2.02; a*=.5; } return s; }
+float ridge(vec2 p,int oct){ float s=0.,a=.5,w=1.; for(int i=0;i<9;i++){ if(i>=oct) break; float n=1.-abs(vn(p)*2.-1.); n*=n; s+=a*n*w; w=clamp(n*1.6,0.,1.); p=m2*p*2.03; a*=.5; } return s; }
+// the land: rolling hills, a lake in the valley ahead, and a mountain range far to the south
+float terrain(vec2 p,int oct){
+  float d=p.y;
+  float h=(fbm(p*.05+vec2(7.,3.),oct)-.5)*7.+1.4;
+  h-=exp(-pow((d-30.)/8.,2.))*exp(-pow((p.x+6.)/22.,2.))*4.2;     // the valley with its lake
+  h-=1.2*smoothstep(0.,12.,d)*(1.-smoothstep(30.,50.,d));            // the ground falls away in front of us
+  float mz=smoothstep(55.,120.,d);
+  if(mz>0.) h+=mz*max(ridge(p*.015+vec2(3.,1.),max(oct-1,3))*15.-3.,0.);
+  // our own meadow: a gentle slope from where we stand down past the hut towards the lake
+  float near=exp(-(p.x*p.x*.035+max(d,0.)*max(d,0.)*.03)/3.)*smoothstep(-6.,-2.,d);
+  float meadow=1.1-.20*d+.012*p.x*p.x+(fbm(p*.9+5.,max(oct-3,2))-.5)*.25;
+  return mix(h,meadow,near);
+}
+float forest(vec2 p){ return smoothstep(.44,.56,fbm(p*.16+vec2(11.,4.),4)); }
+vec3 sunCol(){ float y=uSun.y; return mix(vec3(1.,.38,.12),vec3(1.,.95,.88),smoothstep(.0,.35,y))*smoothstep(-.035,.03,y)*3.; }
+float dayF(){ return smoothstep(-.12,.08,uSun.y); }
+float nightF(){ return smoothstep(-.06,-.22,uSun.y); }
+// the sky in a direction, without sun disc, moon, stars or clouds
+vec3 skyCol(vec3 rd){
+  float y=max(rd.y,0.), s=uSun.y, df=dayF();
+  vec3 zen=mix(vec3(.11,.27,.62),vec3(.16,.36,.78),smoothstep(0.,.5,s)), hor=vec3(.62,.74,.88);
+  vec3 c=mix(hor,zen,1.-exp(-y*4.5));
+  float low=exp(-pow(s/.14,2.)), side=.5+.5*dot(normalize(rd.xz+1e-4),normalize(uSun.xz+1e-4));
+  c=mix(c,vec3(1.,.46,.20),low*exp(-y*7.)*(.35+.65*side*side));       // sunrise and sunset glow
+  c+=vec3(.25,.10,.25)*low*exp(-y*2.)*(1.-side)*.4;                     // pink belt opposite the sun
+  float mu=max(dot(rd,uSun),0.); c+=sunCol()*(pow(mu,8.)*.10+pow(mu,90.)*.35)*df;
+  vec3 nightc=mix(vec3(.012,.018,.040),vec3(.004,.007,.020),y)+vec3(.02,.025,.04)*(.5-.5*cos(uPhase))*smoothstep(-.1,.4,uMoon.y);
+  return mix(nightc,c,df)*mix(1.,.35,smoothstep(.05,-.12,s)*(1.-nightF()))*1.2;
+}
+vec3 atmo(vec3 col,vec3 ro,vec3 rd,float t){
+  float k=.0042, f=1.-exp(-t*k*exp(-max(ro.y+rd.y*t*.5,0.)*.06));
+  vec3 fc=skyCol(normalize(vec3(rd.x,max(rd.y,0.)*.4+.015,rd.z)));
+  fc+=sunCol()*pow(max(dot(rd,uSun),0.),6.)*.25*dayF();
+  return mix(col,fc,f);
+}
+vec3 camRay(vec2 fc,out vec3 ro){
+  vec2 uv=(fc*2.-uRes)/uRes.y;
+  ro=vec3(0.,terrain(vec2(0.,0.),6)+.30,0.);
+  vec3 fw=normalize(vec3(.10,-.27,1.)), rt=normalize(cross(vec3(0,1,0),fw)), up=cross(fw,rt);
+  return normalize(fw+(uv.x*rt+uv.y*up)*.48);
+}
+vec3 tonemap(vec3 x){ x*=.9; x=clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.); return pow(x,vec3(1./2.2)); }
+`;
+
+// The loops below only find what a ray hits; the shading is done once, after them. Shading inside the loops made the
+// graphics driver take most of a minute to compile this.
+const LAND = COMMON + `
+out vec4 o;
+float sdBox(vec3 p,vec3 b){ vec3 q=abs(p)-b; return length(max(q,0.))+min(max(q.x,max(q.y,q.z)),0.); }
+float house(vec3 q){ float body=sdBox(q-vec3(0,.04,0),vec3(.07,.04,.05));
+  vec3 r=q-vec3(0,.08,0); float roof=max(max(abs(r.x)*.68+r.y*.73-.052,-r.y),abs(r.z)-.06);
+  float chim=sdBox(q-vec3(.035,.115,-.015),vec3(.008,.03,.008));
+  return min(min(body,roof),chim); }
+float march(vec3 ro,vec3 rd,float tmax){
+  float t=.05, lh=0., lt=0.;
+  for(int i=0;i<220;i++){
+    vec3 p=ro+rd*t; float h=p.y-terrain(p.xz,t<30.?7:5);
+    if(h<.0015*t){ // refine between the last two samples
+      return lt+(t-lt)*lh/(lh-h);
+    }
+    lt=t; lh=h; t+=max(h*.42,.004*t+.01); if(t>tmax||p.y>40.) break;
+  }
+  return -1.;
+}
+float shadow(vec3 p,vec3 l){
+  float r=1., t=.08; for(int i=0;i<48;i++){ vec3 q=p+l*t; float h=q.y-terrain(q.xz,5); r=min(r,10.*h/t); t+=clamp(h*.6,.05,2.5); if(r<.01||t>90.||q.y>40.) break; }
+  return clamp(r,0.,1.);
+}
+// the land's colour at a point, with light and air
+vec3 shade(vec3 ro,vec3 rd,float t){
+  vec3 p=ro+rd*t; float e=.003+.0012*t;
+  float fo=forest(p.xz), hgt=p.y;
+  #define H(q) (terrain(q,9)+fo*(.10+.08*vn(q*14.))*smoothstep(.2,1.,hgt)*smoothstep(16.,9.,hgt))
+  vec3 n=vec3(0.,2.*e,0.);
+  for(int k=min(int(uTime),0);k<4;k++){ vec2 s=k<2?vec2(float(k*2-1),0.):vec2(0.,float(k*2-5)); n.xz-=s*H(p.xz+s*e); } // (a loop, so it compiles once, not four times)
+  n=normalize(n);
+  float slope=1.-n.y, d2=vn(p.xz*3.), d3=fbm(p.xz*.6,4);
+  // grass that turns golden in autumn and white in winter; fields in the valley; forests; rock; snow on the peaks
+  vec3 grass=mix(mix(vec3(.10,.19,.04),vec3(.16,.22,.05),d3),vec3(.30,.20,.06),uAutumn*.8);
+  vec3 alb=grass*(.8+.4*d2);
+  float closeUp=smoothstep(4.,.8,t);                                     // detail you only see near the camera
+  alb*=1.+closeUp*(.45*(vn(p.xz*70.)-.5)+.3*(vn(p.xz*190.)-.5));
+  vec2 fc=floor(p.xz*120.); float fl=hash(fc+.5);
+  if(fl>.985&&closeUp>.0&&uWinter<.5){ vec3 fcol=fl>.995?vec3(.9,.85,.2):fl>.99?vec3(.85,.85,.95):vec3(.6,.25,.7); alb=mix(alb,fcol*(1.-uAutumn*.6),closeUp*smoothstep(.45,.2,length(fract(p.xz*120.)-.5))); }
+  vec2 fq=mat2(.94,.34,-.34,.94)*p.xz*vec2(1.6,2.4); vec2 fid=floor(fq); float fh=hash(fid);
+  float fieldZone=smoothstep(2.2,.7,hgt)*smoothstep(.22,.08,slope)*step(.45,fh)*smoothstep(.35,.6,fbm(p.xz*.09+3.,3));
+  vec3 crop=fh<.6?vec3(.36,.33,.12):fh<.8?vec3(.14,.23,.05):fh<.9?vec3(.24,.19,.10):vec3(.12,.21,.05);
+  crop=mix(crop,vec3(.33,.24,.12),uAutumn*.6);
+  float hedge=smoothstep(.04,.0,min(min(fract(fq.x),1.-fract(fq.x)),min(fract(fq.y),1.-fract(fq.y))));
+  alb=mix(alb,crop*(.85+.3*vn(fq*9.)),fieldZone*.8); alb=mix(alb,vec3(.03,.07,.02),hedge*fieldZone*.5);
+  float trees=fo*smoothstep(.55,.35,slope)*smoothstep(9.,6.,hgt)*smoothstep(.1,.5,hgt);
+  float crowns=vn(p.xz*38.)*.6+vn(p.xz*90.)*.4;
+  vec3 tc=mix(vec3(.025,.065,.03),vec3(.16,.08,.02),uAutumn*.6*step(.45,vn(p.xz*9.)))*(.45+.9*crowns);
+  alb=mix(alb,tc,trees);
+  float rock=smoothstep(.40,.60,slope+d3*.25-.12)+smoothstep(6.,11.,hgt+d3*3.)*.9;
+  alb=mix(alb,mix(vec3(.15,.14,.13),vec3(.30,.28,.26),d2),clamp(rock,0.,1.));
+  float snowLine=mix(15.,-3.,uWinter);
+  float snow=smoothstep(snowLine,snowLine+2.5,hgt+d3*5.-slope*6.)*(1.-trees*.6*(1.-uWinter*.5));
+  alb=mix(alb,vec3(.80,.83,.88),snow);
+  // light: sun with soft shadows, sky, and the moon at night
+  vec3 l=uSun; float dif=max(dot(n,l),0.), sh=dif>0.&&l.y>-.02?shadow(p+n*.02,l):0.;
+  float occ=(1.-trees*.35)*(.55+.45*n.y);
+  vec3 col=alb*(sunCol()*dif*sh+skyCol(vec3(0,1,0))*occ*.75+vec3(.30,.25,.15)*(1.-n.y)*.15*dayF());
+  float mf=(.5-.5*cos(uPhase))*smoothstep(-.02,.2,uMoon.y);
+  col+=alb*vec3(.10,.13,.22)*(mf*max(dot(n,uMoon),0.)*2.4+.25)*nightF();
+  return atmo(col,ro,rd,t);
+}
+// spruces around the hut: three stacked cones and a trunk
+float tier(vec3 q,float base,float h,float r){ float y=q.y-base, k=r/h; return max(max((length(q.xz)-k*(h-y))/sqrt(1.+k*k),-y),y-h); }
+float spruce(vec3 q,float s){ q/=s;
+  float d=min(min(tier(q,.05,.44,.21),tier(q,.27,.40,.165)),tier(q,.49,.38,.12));
+  d=min(d,max(length(q.xz)-.012,abs(q.y-.05)-.05)); return d*s; }
+vec3 corner(int k){ return .5773*(2.*vec3(float(((k+3)>>1)&1),float((k>>1)&1),float(k&1))-1.); } // four directions to feel out a slope
+vec4 trees(vec3 ro,vec3 rd,float tmax){
+  float best=1e9, s=0.; vec3 c=vec3(0.);
+  for(int i=0;i<8;i++){
+    vec4 tr=uTrees[i]; vec3 ci=vec3(tr.x,terrain(tr.xy,7)-.005,tr.y); float si=tr.z;
+    vec3 oc=ro-(ci+vec3(0,.45*si,0)); float b=dot(oc,rd), cc=dot(oc,oc)-.36*si*si, k=b*b-cc; if(k<0.) continue;
+    float t=max(-b-sqrt(k),0.); if(t>tmax||t>best) continue;
+    for(int j=0;j<48;j++){
+      vec3 q=ro+rd*t-ci; float d=spruce(q,si);
+      if(d<.0004*t){ best=t; c=ci; s=si; break; }
+      t+=d*.8; if(t>tmax||t>best||length(q)>si*1.4) break;
+    }
+  }
+  if(best>9e8) return vec4(0.,0.,0.,1e9);
+  float t=best; vec3 p=ro+rd*t, q=p-c, n=vec3(0.);
+  for(int k=min(int(uTime),0);k<4;k++){ vec3 e=corner(k); n+=e*spruce(q+e*.0006,s); }
+  n=normalize(n);
+  float bark=step(q.y,.1*s)*step(length(q.xz),.013*s);
+  float needles=.7+.6*vn(vec2(atan(q.x,q.z)*9.,q.y/s*60.));
+  vec3 alb=mix(vec3(.025,.06,.03)*needles,vec3(.18,.11,.06),bark);
+  alb=mix(alb,vec3(.8,.83,.88),uWinter*smoothstep(.3,.7,n.y)*(1.-bark));
+  vec3 col=alb*(sunCol()*max(dot(n,uSun)*.8+.2,0.)*shadow(p+n*.02,uSun)+skyCol(vec3(0,1,0))*(.4+.4*n.y));
+  return vec4(atmo(col,ro,rd,t),t);
+}
+// a few houses by the lake; their windows glow in the evening
+// a wooden fence round the hut, with a gap for the gate at the front; it follows the ground (yl = height above it)
+float fence(vec3 q,float yl){
+  vec2 a=abs(q.xz)-vec2(.20,.15); float ed=abs(max(a.x,a.y));
+  if(q.z>0.&&a.y>a.x) ed=max(ed,.032-abs(q.x));
+  float u=a.x>a.y?q.z:q.x, pd=(fract(u/.04+.5)-.5)*.04;
+  float post=max(length(vec2(ed,pd))-.0028,abs(yl-.0105)-.0105);
+  float r1=length(vec2(ed,yl-.016))-.0017, r2=length(vec2(ed,yl-.0085))-.0017;
+  return min(post,min(r1,r2));
+}
+// the ground round the hut as a gently curved sheet (nine heights, smoothly joined), so the fence can follow it cheaply
+float gH[9];
+float yard(vec2 p){ vec2 u=clamp(p/.26,-1.,1.); // -1..1 across the yard
+  vec3 wx=vec3(u.x*(u.x-1.)*.5,1.-u.x*u.x,u.x*(u.x+1.)*.5), wz=vec3(u.y*(u.y-1.)*.5,1.-u.y*u.y,u.y*(u.y+1.)*.5);
+  return dot(wz,vec3(dot(wx,vec3(gH[0],gH[1],gH[2])),dot(wx,vec3(gH[3],gH[4],gH[5])),dot(wx,vec3(gH[6],gH[7],gH[8])))); }
+float hut(vec3 wp,vec3 c,mat2 R,float S,bool hero,out bool isFence){
+  vec3 w=wp-c, q=w; q.xz=R*q.xz;
+  float dh=house(q/S)*S, df=hero?fence(q,wp.y-yard(w.xz)):1e9;
+  isFence=df<dh; return min(dh,df);
+}
+vec4 houses(vec3 ro,vec3 rd,float tmax){
+  float best=1e9; int id=0; vec3 c=vec3(0.); mat2 R=mat2(1.); bool fz=false;
+  for(int k=min(int(uTime),0);k<9;k++) gH[k]=terrain(uHouses[0].xy+vec2(float(k%3-1),float(k/3-1))*.26,6);
+  for(int i=0;i<6;i++){
+    vec4 hs=uHouses[i]; if(hs.w<0.) continue;
+    vec3 ci=vec3(hs.x,terrain(hs.xy,7)-.01,hs.y); bool hero=i==0; float S=hero?1.45:1.;
+    vec3 oc=ro-ci; float b=dot(oc,rd), cc=dot(oc,oc)-(hero?.10:.04), k=b*b-cc; if(k<0.) continue;
+    float t=max(-b-sqrt(k),0.); if(t>tmax||t>best) continue;
+    float cs=cos(hs.z), sn=sin(hs.z); mat2 Ri=mat2(cs,-sn,sn,cs);
+    for(int j=0;j<72;j++){
+      vec3 wp=ro+rd*t; bool z; float d=hut(wp,ci,Ri,S,hero,z);
+      if(d<.0003*t){ best=t; id=i; c=ci; R=Ri; fz=z; break; }
+      t+=d*.9; if(t>tmax||t>best||length(wp-ci)>(hero?.36:.4)) break;
+    }
+  }
+  if(best>9e8) return vec4(0.,0.,0.,1e9);
+  float t=best, S=id==0?1.45:1.; vec3 wp=ro+rd*t, n=vec3(0.), q=wp-c; q.xz=R*q.xz; q/=S;
+  for(int k=min(int(uTime),0);k<4;k++){ vec3 e=corner(k); bool z; n+=e*hut(wp+e*.0004,c,R,S,id==0,z); }
+  n=normalize(n);
+  vec3 sun=sunCol()*max(dot(n,uSun),0.)*shadow(wp+n*(fz?.01:.02),uSun), sky=skyCol(vec3(0,1,0))*.7, col;
+  if(fz){ // the fence: weathered wood, snow on top in winter
+    vec3 fa=vec3(.42,.33,.24)*(.8+.3*vn(wp.xz*400.));
+    fa=mix(fa,vec3(.85,.87,.92),uWinter*smoothstep(.5,.9,n.y));
+    col=fa*(sun+sky);
+  } else {
+    bool roof=q.y>.079, chim=q.y>.09&&abs(q.x-.035)<.0085&&abs(q.z+.015)<.0085;
+    vec3 alb=roof?mix(vec3(.30,.07,.04)*(.8+.3*step(.5,fract(q.z*180.+step(.5,fract(q.x*90.))*.5))),vec3(.82,.85,.90),uWinter*smoothstep(.2,.6,n.y)):
+      q.y<.012?vec3(.32,.31,.29)*(.8+.4*hash(floor(q.xz*300.)+floor(q.y*300.))):                 // stone base
+      vec3(.55,.33,.16)*(.72+.38*step(.5,fract(q.y*150.)));                                      // log walls
+    if(chim) alb=vec3(.35,.30,.27);
+    float door=step(abs(q.x),.011)*step(q.y,.03)*step(.049,q.z); alb=mix(alb,vec3(.16,.09,.04),door);
+    vec2 w=abs(q.xz)-vec2(.07,.05); float side=max(w.x,w.y);
+    float wx=abs(q.z)>.049?q.x:q.z; float win=(1.-door)*step(abs(fract(wx/.034)-.5),.18)*step(abs(q.y-.045),.012)*step(-.003,side)*float(!roof);
+    col=alb*(sun+sky);
+    float fi=float(id), pane=floor(wx/.034);
+    col=mix(col,mix(vec3(.05,.07,.09),vec3(5.,2.6,.9)*(.9+.2*hash(vec2(fi,pane))),uHome*step(.25,hash(vec2(fi*3.,pane)))),win);
+  }
+  return vec4(atmo(col,ro,rd,t),t);
+}
+void main(){
+  vec3 ro, rd=camRay(gl_FragCoord.xy,ro);
+  float tw=rd.y<0.?(0.-ro.y)/rd.y:1e9;
+  float t=march(ro,rd,320.);
+  if(t<0.) t=1e9;
+  vec4 hs=houses(ro,rd,min(t,tw));
+  vec4 tz=trees(ro,rd,min(min(t,tw),hs.w)); if(tz.w<hs.w) hs=tz;
+  if(tw<t&&tw<hs.w){ // the lake: dark water that mirrors the land; the sky in it is added live
+    vec3 p=ro+rd*tw; float dist=tw;
+    vec3 n=normalize(vec3((vn(p.xz*9.)-.5)*.05,1.,(vn(p.xz*9.+7.)-.5)*.05));
+    vec3 r=reflect(rd,n); float fr=.02+.98*pow(1.-max(dot(-rd,n),0.),5.);
+    vec3 base=vec3(.008,.025,.03)*(skyCol(vec3(0,1,0))*.8+sunCol()*.15);
+    float tr=march(p+vec3(0,.01,0),r,200.);
+    if(tr>0.){ vec3 rc=shade(p+vec3(0,.01,0),r,tr); o=vec4(atmo(mix(base,rc,fr*.9+.08),ro,rd,dist),.75); }
+    else o=vec4(base,.5);
+    if(uWinter>.85) o=vec4(atmo(vec3(.55,.62,.70)*(sunCol()*max(uSun.y,0.)*.6+skyCol(vec3(0,1,0))*.8),ro,rd,dist),1.); // frozen
+    return;
+  }
+  if(hs.w<t){ o=vec4(hs.rgb,1.); return; }
+  if(t>9e8){ o=vec4(0.); return; }
+  o=vec4(shade(ro,rd,t),1.);
+}`;
+
+const FINAL = COMMON + `
+uniform sampler2D uLand; uniform vec2 uMouse;
+out vec4 o;
+vec2 clouds(vec2 q){ // density and how much of it is lit
+  vec2 w=q-vec2(uTime*.004,uTime*.0015); // the same wind as the smoke, the ripples and the snow
+  float n=fbm(w+fbm(w*1.7+3.,4)*.6,6);
+  float c=smoothstep(uCov+.06,uCov+.30,n);
+  float s=fbm(w+uSun.xz*.05+fbm(w*1.7+3.+uSun.xz*.05,4)*.6,5);
+  return vec2(c,exp(-max(s-uCov,0.)*4.5));
+}
+vec4 cloudLayer(vec3 ro,vec3 rd){
+  if(rd.y<.005) return vec4(0.);
+  float t=(30.-ro.y)/rd.y; vec2 q=(ro+rd*t).xz*.010;
+  vec2 c=clouds(q); if(c.x<.003) return vec4(0.);
+  float mu=dot(rd,uSun), df=dayF();
+  vec3 amb=skyCol(vec3(0,1,0))*.9+skyCol(normalize(vec3(rd.x,0.,rd.z)))*.2;
+  vec3 lit=sunCol()*(.75+.9*pow(max(mu,0.),5.)*(1.-c.x));       // bright edges towards the sun
+  vec3 col=mix(amb*.75,lit*1.05+amb*.4,c.y);
+  col=mix(col,amb*.55,c.x*c.x*.4);                                // dark bellies
+  col+=vec3(.05,.06,.09)*(.5-.5*cos(uPhase))*smoothstep(0.,.3,uMoon.y)*nightF();
+  float a=c.x*smoothstep(.005,.10,rd.y);
+  col=mix(col,skyCol(rd),1.-exp(-t*.0018));                       // far clouds fade into the haze
+  // thin high streaks
+  vec2 hq=(ro+rd*(80./rd.y)).xz*vec2(.004,.012)-vec2(uTime*.002,0.);
+  float hi=smoothstep(.55,.85,fbm(hq*vec2(1.,3.),5))*.35*smoothstep(.02,.2,rd.y);
+  col=mix(col,mix(skyCol(rd)*1.1,lit*.9,.6),hi*(1.-a)/max(a+hi*(1.-a),1e-3));
+  return vec4(col,clamp(a+hi*(1.-a),0.,1.));
+}
+vec3 skyFull(vec3 ro,vec3 rd,bool bodies){
+  vec3 c=skyCol(rd);
+  float nf=nightF();
+  if(bodies){
+    vec2 sp=vec2(atan(rd.x,rd.z),asin(clamp(rd.y,-1.,1.)))*160.; vec2 id=floor(sp); float h=hash(id);
+    float star=step(.985,h)*smoothstep(.35,.0,length(fract(sp)-.5))*(.6+.4*sin(uTime*(1.+h*3.)+h*90.))*smoothstep(0.,.1,rd.y);
+    c+=vec3(.9,.95,1.)*star*nf*1.5*(.4+.6*hash(id+3.));
+    float sd=acos(clamp(dot(rd,uSun),-1.,1.));
+    c+=sunCol()*12.*smoothstep(.0105,.0085,sd)*step(-.03,uSun.y);
+    // the Moon with its real phase
+    vec3 rt=normalize(cross(vec3(0,1,0),uMoon)), up=cross(uMoon,rt);
+    vec2 m=vec2(dot(rd-uMoon,rt),dot(rd-uMoon,up))/.016; float mr=length(m);
+    if(mr<1.&&dot(rd,uMoon)>0.){
+      vec3 mn=vec3(m,sqrt(1.-mr*mr)); float lit=smoothstep(-.08,.12,dot(mn,vec3(sin(uPhase),0.,-cos(uPhase))));
+      float face=.75+.35*fbm(m*2.2+4.,4)-.3*smoothstep(.5,.62,fbm(m*1.3+9.,4));
+      vec3 mc=vec3(1.,.97,.9)*face*lit*mix(.9,2.2,nf)*smoothstep(1.,.92,mr);
+      c=mix(c,c*.6+mc,smoothstep(1.,.96,mr));
+    }
+    c+=vec3(.6,.7,1.)*(.5-.5*cos(uPhase))*exp(-mr*.9)*.06*nf;
+  }
+  vec4 cl=cloudLayer(ro,rd); c=mix(c,cl.rgb,cl.a);
+  return c;
+}
+void main(){
+  vec4 land=texelFetch(uLand,ivec2(gl_FragCoord.xy),0);
+  vec3 ro, rd=camRay(gl_FragCoord.xy,ro), c;
+  if(land.a<.25) c=skyFull(ro,rd,true);
+  else if(land.a<.6){ // water that mirrors the sky and clouds, with moving ripples
+    float tw=(0.-ro.y)/rd.y; vec3 p=ro+rd*tw;
+    vec2 q=p.xz*7.-vec2(uTime*.25,uTime*.12);
+    vec3 n=normalize(vec3((vn(q)-.5)*.06+(vn(q*2.3+5.)-.5)*.03,1.,(vn(q+9.)-.5)*.06+(vn(q*2.1+2.)-.5)*.03));
+    vec3 r=reflect(rd,n); float fr=.02+.98*pow(1.-max(dot(-rd,n),0.),5.);
+    c=land.rgb+skyFull(p,r,true)*fr*.95;
+    c=atmo(c,ro,rd,tw);
+  } else c=land.rgb;
+  // falling snow in winter, fireflies on summer nights
+  vec2 uv=(gl_FragCoord.xy*2.-uRes)/uRes.y; float lum=dot(skyCol(vec3(0,1,0)),vec3(.33));
+  if(uWinter>.5) for(int i=0;i<3;i++){
+    float k=float(i), s=9.+k*7.; vec2 q=vec2(uv.x+sin(uv.y*2.+uTime*.3+k)*.05-uTime*.012,uv.y+uTime*(.085-.018*k))*s, id=floor(q); vec2 r=vec2(hash(id+k*9.),hash(id+k*9.+3.1));
+    float f=length(fract(q)-.2-.6*r); c+=step(r.x,.22)*smoothstep(.07,.02,f)*(.05+.8*lum)*(1.-.25*k);
+  } else if(uAutumn<.5&&land.a>.6) for(int i=0;i<2;i++){
+    float k=float(i); vec2 q=uv*vec2(5.5+k*2.)+vec2(sin(uTime*.12+k),0.), id=floor(q); vec2 r=vec2(hash(id+k*5.),hash(id+k*5.+1.7));
+    vec2 oo=.5+.33*vec2(sin(uTime*(.3+r.x)+r.y*9.),cos(uTime*(.4+r.y*.5)+r.x*9.)); float f=length(fract(q)-oo);
+    c+=vec3(.75,1.,.30)*step(r.x,.5)*exp(-f*f*700.)*pow(.5+.5*sin(uTime*(.8+r.y)+r.x*40.),3.)*nightF()*2.;
+  }
+  // smoke from the hut's chimney, rising and drifting with the wind
+  { vec4 hh=uHouses[0]; float cs=cos(hh.z), sn=sin(hh.z);
+    vec2 off=vec2(.035,-.015)*mat2(cs,-sn,sn,cs);
+    vec3 C=vec3(hh.x+off.x,terrain(hh.xy,7)-.01+.145,hh.y+off.y);
+    vec3 nrm=normalize(vec3(C.x-ro.x,0.,C.z-ro.z)); float tp=dot(C-ro,nrm)/dot(rd,nrm);
+    if(tp>0.){ vec3 P=ro+rd*tp; vec3 side=normalize(cross(vec3(0,1,0),nrm)); float s=P.y-C.y, a=dot(P-C,side);
+      if(s>0.&&s<.9){ float drift=s*s*.35+s*.08, w=.007+s*.11;
+        float puff=fbm(vec2(a*14.-uTime*.06,s*9.-uTime*.35),4);
+        float sm=exp(-pow((a-drift)/w,2.))*smoothstep(0.,.03,s)*(1.-s/.9)*smoothstep(.25,.65,puff);
+        vec3 smc=mix(vec3(.55,.56,.6),vec3(.9),dayF())*(skyCol(vec3(0,1,0))*.5+sunCol()*.15)+.02;
+        c=mix(c,smc,sm*.55*(.45+.55*max(uWinter,uHome))); } } }
+  vec3 col=tonemap(c);
+  col*=1.-.12*dot(uv*.55,uv*.55);                                                    // a little lens darkening
+  col+=(hash(gl_FragCoord.xy+fract(uTime)*97.)-.5)/255.*1.5;                       // fine grain, against banding
+  o=vec4(col,1.);
+}`;
+
+const VS = `#version 300 es
+void main(){ gl_Position=vec4(gl_VertexID==1?3.:-1., gl_VertexID==2?3.:-1., 0., 1.); }`;
+function compile(fs) {
+  const p = gl.createProgram();
+  for (const [ty, src] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, fs]]) {
+    const s = gl.createShader(ty); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) window.__shaderError = (window.__shaderError || '') + gl.getShaderInfoLog(s);
+    gl.attachShader(p, s);
+  }
+  gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) window.__shaderError = (window.__shaderError || '') + gl.getProgramInfoLog(p);
+  return p;
+}
+const budget = window.__budget = gpuBudget(gl);
+let landProg, finalProg, waited = 0; // compiled after the message is on screen: the first time ever takes some seconds
+// spruces around the hut (x, z, size)
+const TREES = [[.08, 1.55, .22], [.14, 1.75, .26], [-.05, 1.95, .2], [.75, 1.6, .24], [.88, 1.9, .28], [.62, 2.15, .21], [-.55, 1.2, .27], [1.15, 1.25, .25]];
+const HOUSES = [[.30, 1.0, -.35], [-2.75, 11.9, -.3], [-3.6, 12.3, 1.1], [-2.3, 12.4, .2], [-3.0, 12.8, -.6], [-2.0, 11.2, .9]];
+
+// two pictures of the land: one shown, one being drawn
+let W = 0, Hh = 0, targets = [], shown = 0, drawing = -1, strip = 0, strips = 4, lastDone = -1e9, prev = 0;
+function target() {
+  const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, W, Hh, 0, gl.RGBA, gl.HALF_FLOAT, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  const fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  return { tex, fb };
+}
+function resize() {
+  const k = Math.min(devicePixelRatio, 1.5) * (window.wallpaper?.settings.quality || 1);
+  const w = Math.round(Math.min(2560, innerWidth * k) * budget.scale), h = Math.round(w * innerHeight / innerWidth);
+  if (w === W && h === Hh) return false;
+  W = cv.width = w; Hh = cv.height = h;
+  for (const t of targets) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fb); }
+  targets = [target(), target()]; shown = -1; drawing = 0; strip = 0; strips = 4;
+  return true;
+}
+addEventListener('wallpapersettings', () => { W = 0; });
+
+function state(time) {
+  const s = skyAt(clock());
+  const dir = b => { const a = b.az * D * .6, e = b.alt * D; return [Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)]; };
+  const wave = peak => Math.cos((s.day - peak) / 365 * 2 * Math.PI);
+  const hr = clock().getHours() + clock().getMinutes() / 60;
+  // cloudiness drifts from day to day, and a little within the day
+  const dayHash = x => { const v = Math.sin(x * 127.1) * 43758.5453; return v - Math.floor(v); };
+  const cov = .42 + .22 * (dayHash(s.day) * (1 - hr / 24) + dayHash(s.day + 1) * hr / 24) - .04 * Math.sin(time * .01);
+  return { sun: dir(s.sun), moon: dir(s.moon), phase: s.phase * D, winter: smooth(.55, .85, wave(15)), autumn: smooth(.78, .95, wave(298)),
+    home: smooth(3, -4, s.sun.alt) * (hr < 5.5 ? .12 : 1), cov };
+}
+function uniforms(p, st, time) {
+  const u = n => gl.getUniformLocation(p, n);
+  gl.uniform2f(u('uRes'), W, Hh); gl.uniform3fv(u('uSun'), st.sun); gl.uniform3fv(u('uMoon'), st.moon);
+  gl.uniform1f(u('uPhase'), st.phase); gl.uniform1f(u('uWinter'), st.winter); gl.uniform1f(u('uAutumn'), st.autumn);
+  gl.uniform1f(u('uHome'), st.home); gl.uniform1f(u('uTime'), time); gl.uniform1f(u('uCov'), st.cov);
+  gl.uniform4fv(u('uHouses'), HOUSES.flatMap(h => [h[0], h[1], h[2], 1]));
+  gl.uniform4fv(u('uTrees'), TREES.flatMap(t => [t[0], t[1], t[2], 0]));
+}
+requestAnimationFrame(function frame(t) {
+  requestAnimationFrame(frame);
+  if (window.__shaderError || !budget.due()) return;
+  if (!finalProg) { if (++waited < 5) return; landProg = compile(LAND); finalProg = compile(FINAL); if (window.__shaderError) return; }
+  const time = t / 1000; resize();
+  const st = state(time);
+  // refresh the land every 8 seconds, a strip per frame so no single frame is slow
+  if (drawing < 0 && time - lastDone > 8) { drawing = shown === 0 ? 1 : 0; strip = 0; strips = 16; }
+  if (drawing >= 0) {
+    gl.useProgram(landProg); uniforms(landProg, st, time);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, targets[drawing].fb); gl.viewport(0, 0, W, Hh);
+    gl.enable(gl.SCISSOR_TEST);
+    const per = strips === 4 ? 2 : 1; // the first picture is drawn in two frames' worth of strips each frame
+    for (let i = 0; i < per && strip < strips; i++, strip++) {
+      const y0 = Math.floor(Hh * strip / strips), y1 = Math.floor(Hh * (strip + 1) / strips);
+      gl.scissor(0, y0, W, y1 - y0); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+    gl.disable(gl.SCISSOR_TEST);
+    if (strip >= strips) { shown = drawing; drawing = -1; lastDone = time; }
+  }
+  if (shown < 0) return; // nothing to show yet
+  if (cv.style.visibility) { cv.style.visibility = ''; document.querySelector('p').remove(); }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, Hh);
+  gl.useProgram(finalProg); uniforms(finalProg, st, time);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, targets[shown].tex); gl.uniform1i(gl.getUniformLocation(finalProg, 'uLand'), 0);
+  budget.begin(); gl.drawArrays(gl.TRIANGLES, 0, 3); budget.end();
+});
+</script></body>

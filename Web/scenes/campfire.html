@@ -1,0 +1,54 @@
+<!DOCTYPE html><meta charset="utf-8"><body><script src="../shader.js"></script><script>
+// A campfire in a forest clearing under the stars.
+const sparks = Array.from({ length: 18 }, () => ({ a: Math.random(), v: .2, h: Math.random(), g: Math.random() }));
+runShader(`
+float seg(vec2 p,vec2 a,vec2 b){ vec2 q=p-a,d=b-a; return length(q-d*clamp(dot(q,d)/dot(d,d),0.,1.)); }
+float pine(vec2 p,float h){ // height above the outline of a spruce of height h standing at 0
+  float y=p.y/h; if(y<0.||y>1.) return 1.; float s=y*9.; s=s-floor(s); return abs(p.x)/h-(1.-y)*(.20+.05*noise(vec2(p.y*60.,h*9.)))*(1.-.45*s); }
+vec2 log1(vec2 p,vec2 a,vec2 b,float r){ float d=seg(p,a,b)-r; vec2 n=normalize(vec2(-(b-a).y,(b-a).x)); return vec2(d,dot(p-a,n)/r); }
+uniform vec3 uSpark[18];
+const vec2 f0=vec2(.35,-.62);
+vec4 still(vec2 p){ // what never moves: its own colour, and in alpha how much firelight it catches (-1 = sky)
+  float hor=-.42, warm=-1.;
+  vec3 c=mix(vec3(.030,.045,.095),vec3(.006,.010,.030),smoothstep(-.3,1.,p.y));
+  float mw=fbm(rot(.7)*p*vec2(.9,2.6)+3.); c+=vec3(.09,.08,.13)*pow(mw,3.)*exp(-pow((p.y-.45-p.x*.35)*1.7,2.))*2.2;
+  for(int k=0;k<3;k++){ // three rows of trees, the nearer ones lit by the fire
+    float fk=float(k), w=.17+.10*fk, m=1.; float id0=floor(p.x/w);
+    for(int j=-2;j<=2;j++){ float id=id0+float(j), h=hash(vec2(id,fk*7.+1.)); float x=(id+.2+.6*h)*w; float gap=k==2?smoothstep(.35,.9,abs(x-f0.x)):1.;
+      m=min(m,pine(vec2(p.x-x,p.y-hor+.04),(.34+.26*fk+.24*h)*(.35+.65*gap))); }
+    float a=smoothstep(.006,-.004,m), near=exp(-length((p-f0)*vec2(.8,.7))*1.7);
+    c=mix(c,mix(vec3(.020,.030,.052),vec3(.008,.012,.016),fk*.5),a); warm=mix(warm,.42*near*(.10+.16*fk)*(.5+noise(p*vec2(60.,35.))),a);
+  }
+  if(p.y<hor+.02*noise(vec2(p.x*9.,2.))){ // the ground
+    float d=(hor+.05-p.y), z=1./(d+.12); vec2 g=vec2((p.x-f0.x)*z,z*2.4); float l=length(vec2((p.x-f0.x)*1.,(p.y-f0.y+.03)*2.7));
+    float tex=.45+.55*fbm(g*vec2(9.,5.)), bl=noise(vec2(p.x*160.,p.y*26.));
+    c=vec3(.010,.015,.014)*tex; warm=tex*(.8+.35*bl)*(.60*exp(-l*3.4)+.055*exp(-l*1.1));
+    // stones round the fire
+    for(int i=0;i<11;i++){ float a=float(i)/11.*2.*PI+.2; vec2 o=f0+vec2(cos(a)*.34,-.03+sin(a)*.085); float r=.046+.016*hash(vec2(float(i),3.)); vec2 q=(p-o)/vec2(r*1.2,r); float dd=length(q);
+      if(dd<1.){ float lit=max(dot(vec3(q,sqrt(1.-dd*dd)),normalize(vec3(-cos(a),.35-.6*sin(a)*.0,sin(a)*.9))),0.); c=vec3(.016,.017,.020); warm=.85*lit*.55*(.6+.6*noise(p*90.)); } }
+  }
+  return vec4(c,warm);
+}
+vec3 scene(vec2 uv){
+  float t=iTime, fl=.86+.14*noise(vec2(t*5.,1.))+.10*(noise(vec2(t*13.,5.))-.5); vec2 p=uv;
+  vec4 k=texture(uStill,gl_FragCoord.xy/iRes); vec3 c=k.rgb+vec3(1.,.39,.11)*fl*max(k.a,0.);
+  if(k.a<-.5) c+=stars(p,16.,.30)+stars(p+3.,34.,.34)*.7;
+  vec2 q=p-f0; float gl=length(q-vec2(0,.22)); c+=vec3(1.,.36,.09)*fl*(.17*exp(-gl*2.6)+.05*exp(-gl*.9)); // the glow in the smoke
+  // logs, leaning together
+  if(abs(q.x)<.32&&q.y>-.1&&q.y<.27) for(int i=0;i<5;i++){ float s=float(i); vec2 a=vec2((s-2.)*.13,-.035-.02*mod(s,2.)), b=vec2(-(s-2.)*.045,.17+.05*hash(vec2(s,8.))); vec2 l=log1(q,a,b,.027);
+    if(l.x<0.){ float bark=noise(vec2(l.y*3.+s*9.,dot(q,normalize(b-a))*70.)), em=smoothstep(.45,.9,noise(q*42.+vec2(0,-t*.25)))*smoothstep(.19,.0,abs(q.y-.09));
+      c=vec3(.035,.018,.010)*(.4+bark)+vec3(1.,.30,.05)*em*fl*1.1+vec3(.5,.18,.05)*pow(abs(l.y),3.)*.35; } }
+  // flames: hot gas, bent by noise that rises
+  vec2 e=q-vec2(0,.0); if(e.y>-.08&&e.y<.95&&abs(e.x)<.6){
+    float n=fbm(vec2(e.x*3.2,e.y*2.4-t*1.7)), n2=fbm(vec2(e.x*7.+4.,e.y*5.-t*3.1)); float y=clamp((e.y+.05)/.78,0.,1.);
+    float x=e.x+(n-.5)*.42*y+(n2-.5)*.10; float w=.27*pow(1.-y,.62)*smoothstep(-.10,.10,e.y+.04)+.001;
+    float b=1.-abs(x)/w; b=b+(n2-.42)*1.25-y*.55; float I=smoothstep(0.,1.15,b);
+    vec3 fc=vec3(1.7,.50,.08)*I+vec3(1.2,.95,.35)*I*I+vec3(.5,.6,.6)*pow(I,5.); c=c*(1.-.75*I)+fc*fl*1.15;
+  }
+  if(abs(q.x)<.75&&q.y>.1) for(int i=0;i<18;i++){ vec2 d=p-uSpark[i].xy; float r2=dot(d,d); if(r2<.004) c+=vec3(1.,.50,.14)*uSpark[i].z*(smoothstep(.0042,.001,sqrt(r2))*1.8+.00005/(r2+.0002)*smoothstep(.004,.001,r2)); }
+  c*=1.-.12*dot(uv*.6,uv*.6); return pow(1.-exp(-c*1.45),vec3(.86));
+}`, { fps: 30, scale: .8, still: { linear: true }, frame(set, t, dt) {
+  for (const s of sparks) if ((s.a += dt * s.v) > 1) Object.assign(s, { a: 0, v: .16 + .14 * Math.random(), h: Math.random(), g: Math.random() });
+  set('uSpark', sparks.flatMap((s, i) => [.35 + (s.h - .5) * .22 + (s.g - .5) * .9 * s.a * s.a + .05 * Math.sin(s.a * 14 + i), -.47 + s.a * (1 + .5 * s.h), (1 - s.a) ** 2]), 3);
+} });
+</script></body>

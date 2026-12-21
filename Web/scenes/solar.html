@@ -1,0 +1,140 @@
+<!DOCTYPE html><meta charset="utf-8">
+<style>
+  .l, #date { position:fixed; left:0; top:0; z-index:1; color:#c9d4ec; font:1.3vh "Segoe UI",sans-serif; letter-spacing:.04em; white-space:nowrap; pointer-events:none; text-shadow:0 0 6px #000 }
+  .l { opacity:.62 }
+  #date { left:50%; top:auto; bottom:7.5vh; transform:translateX(-50%); font-size:1.7vh; opacity:.75 }
+</style>
+<body><div id="date"></div><script src="../common.js"></script><script src="../shader.js"></script><script>
+// Planets stand where they really are today (JPL's approximate orbits). Distances and sizes are squeezed to fit:
+// the angles are true, the scale is not. Hold the mouse on the Sun to run time forward; let go to return to today.
+//  name, a (AU), eccentricity, mean longitude, its change per century, longitude of perihelion, drawn size
+const PLANETS = [
+  ['Mercury', .38709927, .20563593, 252.2503235, 149472.67411175, 77.45779628, .050],
+  ['Venus', .72333566, .00677672, 181.9790995, 58517.81538729, 131.60246718, .078],
+  ['Earth', 1.00000261, .01671123, 100.46457166, 35999.37244981, 102.93768193, .084],
+  ['Mars', 1.52371034, .0933941, -4.55343205, 19140.30268499, -23.94362959, .062],
+  ['Jupiter', 5.202887, .04838624, 34.39644051, 3034.74612775, 14.72847983, .235],
+  ['Saturn', 9.53667594, .05386179, 49.95424423, 1222.49362201, 92.59887831, .180],
+  ['Uranus', 19.18916464, .04725744, 313.23810451, 428.48202785, 170.9542763, .135],
+  ['Neptune', 30.06992276, .00859048, -55.12002969, 218.45945325, 44.96476227, .130]
+];
+const SQUEEZE = .42, DIST = 13, FOCAL = 5.1, SUN = .23;
+function heliocentric(p, date) {
+  const T = (date / 864e5 - 10957.5) / 36525, e = p[2];
+  const M = ((p[3] + p[4] * T - p[5]) % 360) * D;
+  let E = M; for (let i = 0; i < 8; i++) E -= (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E));
+  const v = 2 * Math.atan2(Math.sqrt(1 + e) * Math.sin(E / 2), Math.sqrt(1 - e) * Math.cos(E / 2));
+  return { r: p[1] * (1 - e * Math.cos(E)), angle: v + p[5] * D };
+}
+const labels = PLANETS.map(p => { const el = document.createElement('div'); el.className = 'l'; el.textContent = p[0]; document.body.append(el); return el; });
+const dateEl = document.getElementById('date');
+let ahead = 0, speed = 0, shown = '';
+
+runShader(`
+uniform vec4 uP[9]; uniform vec4 uL[9]; uniform vec4 uO[8]; uniform vec2 uCam; uniform vec3 uRing;
+vec3 planet(int k,vec3 n,vec3 raw){
+  float lat=n.y, lon=atan(n.x,n.z); vec2 s=vec2(cos(lon),sin(lon))*sqrt(max(1.-lat*lat,0.));
+  float a=fbm(s*3.+lat*4.+float(k)*9.), b=fbm(vec2(s.x*5.-lat*7.,s.y*5.+lat*3.)+float(k)*5.);
+  if(k==1) return mix(vec3(.36,.33,.31),vec3(.66,.61,.56),a)*(1.-.35*smoothstep(.55,.7,b));
+  if(k==2) return mix(vec3(.86,.68,.40),vec3(1.,.91,.70),fbm(vec2(lon*1.2+lat*3.,lat*7.)));
+  if(k==3){ float land=smoothstep(.49,.53,a); vec3 c=mix(vec3(.03,.14,.36),mix(vec3(.12,.34,.13),vec3(.52,.44,.26),b),land);
+    c=mix(c,vec3(.92),smoothstep(.80,.88,abs(lat))); return mix(c,vec3(1.),smoothstep(.52,.72,fbm(s*4.+vec2(lat*9.,iTime*.02)))*.8); }
+  if(k==4){ vec3 c=mix(vec3(.50,.20,.10),vec3(.86,.46,.26),a); return mix(c,vec3(.95),smoothstep(.88,.93,abs(lat))); }
+  if(k==5){ float w=fbm(s*5.+lat*14.)*.10; float q=noise(vec2((lat+w)*13.,3.))*.65+noise(vec2((lat+w)*34.,8.))*.35;
+    vec3 c=mix(vec3(.58,.36,.22),vec3(.97,.90,.78),smoothstep(.25,.75,q));
+    vec2 g=vec2(sin(lon*.5)*2.-.6,(lat+.36)*2.4); return mix(c,vec3(.78,.30,.17),smoothstep(.34,.20,length(g))*.9); }
+  if(k==6) return mix(vec3(.78,.63,.42),vec3(.97,.88,.68),noise(vec2(lat*12.+a*.6,2.))*.7+noise(vec2(lat*30.,5.))*.3);
+  if(k==7) return mix(vec3(.52,.80,.85),vec3(.72,.93,.94),smoothstep(-.6,.9,lat));
+  return mix(vec3(.13,.27,.74),vec3(.32,.52,.95),noise(vec2(lat*8.+a,4.)));
+}
+float ringD(float r){ if(r<1.25||r>2.25) return 0.; return (.55+.45*noise(vec2(r*30.,1.)))*mix(.35,1.,smoothstep(1.48,1.56,r))*(1.-.9*smoothstep(1.93,1.95,r)*smoothstep(2.04,2.02,r)); }
+vec3 scene(vec2 uv){
+  vec3 c=vec3(.005,.007,.016);
+  float n=fbm(uv*.9+vec2(2.,7.)); c+=vec3(.05,.03,.075)*n*n*n*2.2+vec3(0.,.018,.035)*fbm(uv*1.7-3.)*.8;
+  vec2 sp=uv+iMouse*.012; c+=stars(sp,10.,.35)*.8+stars(sp+4.,20.,.3)*.5+stars(sp+9.,38.,.25)*.3;
+  // orbits: where this pixel's view ray meets the plane of the planets
+  float az=uCam.x, el=uCam.y;
+  vec3 r=vec3(cos(az),0.,sin(az)), u=vec3(-sin(az)*sin(el),cos(el),cos(az)*sin(el)), v=vec3(sin(az)*cos(el),sin(el),-cos(az)*cos(el));
+  vec3 rd=uv.x*r+uv.y*u-${FOCAL.toFixed(2)}*v, ro=v*${DIST.toFixed(2)};
+  float t=-ro.y/rd.y; vec3 w=ro+rd*t; float rr=length(w.xz), th=atan(w.z,w.x);
+  float fw=max(length(vec2(dFdx(rr),dFdy(rr))),1e-5), seen=step(0.,t)*smoothstep(40.,10.,rr);
+  for(int i=0;i<8;i++){
+    float q=pow(uO[i].x/(1.+uO[i].y*cos(th-uO[i].z)),${SQUEEZE}); float d=abs(rr-q)/fw;
+    float behind=mod(uO[i].w-th,2.*PI)/(2.*PI);
+    c+=seen*vec3(.36,.50,.80)*(.10+.62*pow(1.-behind,4.))*exp(-d*d*.7);
+  }
+  float belt=smoothstep(1.38,1.47,rr)*smoothstep(1.66,1.56,rr);
+  if(belt>0.){ float ta=th-iTime*.004; vec2 g=vec2(ta*95.,rr*62.), id=floor(g); float h=hash(id+3.);
+    float d=length((fract(g)-.3-.4*hash2(id))*vec2(.9,1.)); c+=seen*belt*step(h,.5)*smoothstep(.16+h*.1,.0,d)*vec3(.50,.45,.40)*(.25+h); }
+  // the Sun's light spilling into space
+  float sd=length(uv); /* the Sun is always in the middle */ c+=vec3(1.,.62,.28)*(.030/(sd*sd+.030))*.34+vec3(1.,.45,.18)*exp(-sd*3.2)*.13;
+  float px=2./iRes.y;
+  for(int i=0;i<9;i++){ // far to near
+    vec2 o=(uv-uP[i].xy)/uP[i].z; float R=length(o), e=px/uP[i].z; int k=int(uP[i].w+.5);
+    if(k==0){
+      if(R<1.5){ float z=sqrt(max(1.-R*R,0.)); vec2 s=o*(1.5-.5*z)*3.;
+        float g=fbm(s+vec2(iTime*.03,0.))*.6+fbm(s*2.6-iTime*.05)*.4;
+        vec3 sc=mix(vec3(1.,.42,.08),vec3(1.,.93,.62),smoothstep(.25,.75,g))*(1.1+.9*z)*(1.+.25*uL[i].w);
+        c=mix(c,sc,smoothstep(1.+e,1.-e,R)); }
+      continue;
+    }
+    if(R>2.4) continue;
+    vec3 l=normalize(uL[i].xyz); vec4 ring=vec4(0.); float rz=0.;
+    if(k==6){ rz=-dot(uRing.xy,o)/uRing.z; float q=length(vec3(o,rz)); float d=ringD(q);
+      float al=dot(vec3(o,rz),l); float sh=al<0.?smoothstep(.95,1.05,length(vec3(o,rz)-l*al)):1.;
+      ring=vec4(mix(vec3(.66,.54,.40),vec3(.97,.88,.72),noise(vec2(q*20.,7.)))*(.08+.95*sh),d*.92); }
+    if(rz<=0.) c=mix(c,ring.rgb,ring.a);
+    if(R<1.+e){
+      vec3 nn=vec3(o,sqrt(max(1.-R*R,0.))), m=nn; float a=k==7?1.5:k==6?.30:.15; m.xy=rot(a)*m.xy; m.xz=rot(k==2||k==7?uL[i].w:-uL[i].w)*m.xz; // all turn the way they orbit, except Venus and Uranus
+      float dl=dot(nn,l), lit=smoothstep(-.08,.9,dl)*1.12+.022;
+      vec3 p=planet(k,m,nn)*lit;
+      vec3 air=k==3?vec3(.30,.55,1.):k==2?vec3(1.,.85,.55):k>=7?vec3(.45,.75,1.):vec3(.30,.22,.15);
+      p+=air*pow(1.-nn.z,3.)*.55*smoothstep(-.2,.6,dl);
+      c=mix(c,p,smoothstep(1.+e,1.-e,R));
+    } else if(k==3) c+=vec3(.2,.45,1.)*exp(-(R-1.)*9.)*.20*smoothstep(-.3,.7,dot(vec3(o/R,0.),l));
+    if(rz>0.) c=mix(c,ring.rgb,ring.a);
+    if(k==3){ float ma=uL[i].w*.12; vec3 mp=vec3(cos(ma),sin(ma)*.35,-sin(ma))*1.75; vec2 q=(o-mp.xy)/.24; float mr=length(q);
+      if(mr<1.+e*5.&&(mp.z>0.||R>1.)){ vec3 mn=vec3(q,sqrt(max(1.-mr*mr,0.))); c=mix(c,vec3(.72,.70,.67)*(.75+.35*fbm(q*3.))*(max(dot(mn,l),0.)+.02),smoothstep(1.+e*4.,1.-e*4.,mr)); } }
+  }
+  return pow(1.-exp(-c*1.45),vec3(.90));
+}`, { frame(set, time, dt, asp, m) {
+  const az = -.10 + m.x * .09 + .05 * Math.sin(time * .02), el = .385 + m.y * .06;
+  const sunR = SUN / DIST * FOCAL, mx = (mouse.x * 2 - 1) * asp, my = 1 - mouse.y * 2;
+  const over = mouse.inside && Math.hypot(mx, my) < sunR * 1.5;
+  const held = mouse.down && (over || speed > 1);
+  grab(over || held);
+  // days per second: builds up while held, glides home afterwards
+  if (held) { speed = Math.min(speed + dt * 60, 260); ahead += speed * dt; }
+  else { speed = 0; ahead *= Math.exp(-dt * 2.2); if (ahead < .02) ahead = 0; }
+  const date = new Date(+clock() + ahead * 864e5);
+
+  const R = [Math.cos(az), 0, Math.sin(az)], U = [-Math.sin(az) * Math.sin(el), Math.cos(el), Math.cos(az) * Math.sin(el)];
+  const V = [Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const items = [{ k: 0, z: 0, p: [0, 0, sunR, 0], l: [0, 0, 1, held ? 1 : 0] }], orbits = [];
+  PLANETS.forEach((pl, i) => {
+    const h = heliocentric(pl, date), q = h.r ** SQUEEZE, w = [Math.cos(h.angle) * q, 0, Math.sin(h.angle) * q];
+    const x = dot(w, R), y = dot(w, U), z = dot(w, V), s = FOCAL / (DIST - z);
+    const size = pl[6] * s;
+    items.push({ k: i + 1, z, p: [x * s, y * s, size, i + 1], l: [-x, -y, -z, time * (i > 3 ? .16 : .09)] });
+    orbits.push(pl[1] * (1 - pl[2] ** 2), pl[2], pl[5] * D, h.angle);
+    const el2 = labels[i], drop = size * (i === 5 ? 1.35 : 1) + .028;
+    el2.style.transform = `translate(${(x * s / asp + 1) / 2 * innerWidth}px,${(1 - (y * s - drop)) / 2 * innerHeight}px) translateX(-50%)`;
+  });
+  // hide a name that would sit on the Sun or on top of another name
+  const placed = [];
+  [2, 4, 5, 6, 7, 3, 1, 0].forEach(i => {
+    const p = items.find(q => q.k === i + 1).p, at = [p[0], p[1] - p[2] * (i === 5 ? 1.35 : 1) - .04];
+    const clash = Math.hypot(at[0], at[1]) < sunR + .03 || placed.some(q => Math.abs(q[0] - at[0]) < .12 && Math.abs(q[1] - at[1]) < .032);
+    if (!clash) placed.push(at);
+    labels[i].style.visibility = clash ? "hidden" : "visible";
+  });
+  items.sort((a, b) => a.z - b.z);
+  set('uP', items.flatMap(i => i.p), 4); set('uL', items.flatMap(i => i.l), 4); set('uO', orbits, 4);
+  set('uCam', az, el);
+  const n = [.38, .90, -.22], len = Math.hypot(...n); // Saturn's tilted axis
+  set('uRing', dot(n, R) / len, dot(n, U) / len, dot(n, V) / len);
+  const text = date.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+  if (text !== shown) dateEl.textContent = shown = text;
+} });
+</script></body>

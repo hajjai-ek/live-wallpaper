@@ -1,0 +1,98 @@
+<!DOCTYPE html><meta charset="utf-8"><body><script src="../shader.js"></script><script src="aero.js"></script><script>
+// Aero Hills: rolling green hills under a deep blue sky with fair-weather clouds, grass rippling in the wind,
+// and soap bubbles drifting past. The bubbles are worked out like real ones: a film a few hundred nanometres
+// thick whose two reflections interfere into swirling colours, thinning to gold and clear at the top.
+const rnd = (x, y) => { const v = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return v - Math.floor(v); }, mod = (a, b) => a - b * Math.floor(a / b);
+// The hills never move, so where each pixel lands on them (and its slope and shadow) is worked out once and kept.
+runShader(AERO + `
+const vec3 SUN=normalize(vec3(-.80,.40,.42));
+const vec3 SUNC=vec3(1.,.93,.82)*3.1, SKYC=vec3(.24,.38,.66);
+uniform vec4 uBub[11];   // bubbles: place in front of the camera, and size
+float bump(vec2 p,vec2 c,vec2 s){ vec2 q=(p-c)/s; return exp(-dot(q,q)); }
+float hgt(vec2 p){
+  float h=26.*bump(p,vec2(30.,190.),vec2(130.,90.));                       // the big hill
+  h+=18.*bump(p,vec2(-190.,300.),vec2(120.,120.));
+  h+=16.*bump(p,vec2(260.,330.),vec2(140.,130.));
+  h-=4.*bump(p,vec2(0.,70.),vec2(70.,50.));                                // a dip between us and it
+  h+=1.6*(noise(p*.035+9.)-.5)+10.*(noise(p*.005+3.)-.5)+3.5*(noise(p*.016+1.)-.5)+.7*(noise(p*.06)-.5);
+  return h;
+}
+float edge;   // how close a missed ray came to the hills, in pixels, so their outline can be smoothed
+float march(vec3 ro,vec3 rd,float px){
+  float t=.5, lt=.5; edge=1e9;
+  for(int i=0;i<200;i++){ vec3 p=ro+rd*t; float h=p.y-hgt(p.xz);
+    if(h<0.){ float a=lt, b=t; for(int j=0;j<6;j++){ float m=(a+b)*.5; vec3 q=ro+rd*m; if(q.y-hgt(q.xz)<0.) b=m; else a=m; } return (a+b)*.5; } // pin the edge down exactly
+    if(t>40.) edge=min(edge,h/(t*px));
+    lt=t; t+=max(h*.5,.007*t+.02); if(t>3000.) break; }
+  return rd.y<.03&&t<3000.?t:-1.;                                       // ran out of steps just above the ground: call it a hit
+}
+float shadow(vec3 p){
+  float s=1., t=1.;
+  for(int i=0;i<22;i++){ vec3 q=p+SUN*t; float h=q.y-hgt(q.xz); s=min(s,8.*h/t); if(s<.02) break; t+=max(h*.6,1.5); }
+  return clamp(s,0.,1.);
+}
+vec3 haze(vec3 rd){ return skyCol(normalize(vec3(rd.x,.03,rd.z)),SUN); }
+vec3 env(vec3 d){
+  if(d.y>0.){ vec3 s=skyCol(d,SUN)+sunDisk(d,SUN); vec4 cl=cloudLayer(vec3(0.),d,SUN,.56); return mix(s,cl.rgb,cl.a); }
+  return mix(vec3(.05,.15,.025)*1.4,haze(d),exp(d.y*12.));                   // the meadow, hazy toward the horizon
+}
+` + AERO_BUBBLE + `
+const float f=1.55;
+void camera(vec2 uv,out vec3 ro,out vec3 rd,out vec3 rt,out vec3 up,out vec3 fw){
+  ro=vec3(0.); ro.y=hgt(ro.xz)+1.9;
+  fw=normalize(vec3(.05,.07,1.)); rt=normalize(cross(vec3(0,1,0),fw)); up=cross(fw,rt);
+  rd=normalize(uv.x*rt+uv.y*up+f*fw);
+}
+vec4 still(vec2 uv){ // distance, slope, shadow; or -1 and how near the ray came, where there is only sky
+  vec3 ro,rd,rt,up,fw; camera(uv,ro,rd,rt,up,fw);
+  float t=march(ro,rd,2./iRes.y/f); if(t<0.) return vec4(-1.,edge,0.,0.);
+  vec3 p=ro+rd*t; float e=max(.03,t*.002);
+  vec3 n=normalize(vec3(hgt(p.xz-vec2(e,0))-hgt(p.xz+vec2(e,0)),2.*e,hgt(p.xz-vec2(0,e))-hgt(p.xz+vec2(0,e))));
+  return vec4(t,n.x,n.z,shadow(p+n*.1));
+}
+vec3 scene(vec2 uv){
+  vec3 ro,rd,rt,up,fw; camera(uv,ro,rd,rt,up,fw);
+  float px=2./iRes.y/f;
+  vec4 g=texture(uStill,gl_FragCoord.xy/iRes); edge=g.y;
+  float t=g.x, tmax=t<0.?1e9:t;
+  vec3 col;
+  if(t<0.){
+    col=skyCol(rd,SUN)+sunDisk(rd,SUN);
+    vec4 cl=cloudLayer(ro,rd,SUN,.56); col=mix(col,cl.rgb,cl.a);
+    col=mix(col,mix(vec3(.05,.13,.03),haze(rd),.55),clamp(1.-edge,0.,1.)*.8);           // soften the hills' outline
+  } else {
+    vec3 p=ro+rd*t, n=vec3(g.y,sqrt(max(1.-g.y*g.y-g.z*g.z,0.)),g.z);
+    float v=noise(p.xz*.045)*.6+noise(p.xz*.35)*.4;
+    vec3 alb=mix(vec3(.018,.075,.008),vec3(.070,.180,.016),v);
+    alb=mix(alb,vec3(.16,.26,.045),smoothstep(.55,.85,noise(p.xz*.018+7.))*.45);       // drier patches
+    float w=noise(p.xz*.07-vec2(iTime*.55,iTime*.2))*.65+noise(p.xz*.23-vec2(iTime*1.1,iTime*.4))*.35;
+    alb*=.78+.45*w;                                                                       // wind rolling over the grass
+    alb*=mix(1.,.7+.6*hash(floor(rot(.9)*p.xz*55.)),exp(-t*.12));                                // blades close up
+    float sh=g.w, dif=max(dot(n,SUN),0.);
+    col=alb*(SUNC*dif*sh+SKYC*(.5+.5*n.y))+alb*vec3(.6,1.,.3)*pow(max(dot(rd,SUN),0.),3.)*.8*sh; // light shining through blades
+    col+=vec3(.35,.45,.3)*.05*pow(1.-max(dot(n,-rd),0.),4.);                            // sheen at grazing angles
+    float fo=1.-exp(-t*.0021);
+    col=mix(col,haze(rd)+vec3(1.,.85,.6)*pow(max(dot(rd,SUN),0.),8.)*.3,fo);
+  }
+  // soap bubbles drifting on the breeze (far ones first)
+  for(int i=0;i<11;i++){
+    vec4 b=uBub[i]; vec3 c=ro+rt*b.x+up*b.y+fw*b.z; float r=b.w, s=fract(float(i)*.618);
+    col=soapBubble(col,ro,rd,c,r,s,px,tmax);
+  }
+  col*=1.-.18*dot(uv*.45,uv*.45);                                                         // gentle vignette
+  return aeroOut(col*.82);
+}`, {
+  still: {},
+  frame(set, time, dt, asp) {
+    const b = [];
+    for (let i = 0; i < 11; i++) {
+      const s = rnd(i, 7.1), z = 16 - i * 1.15, r = (.22 + .38 * rnd(i, 3.3)) * (.8 + .03 * z), hw = z * asp / 1.55 + 2, hh = z / 1.55 + 2;
+      // They form just above the grass (which lies 1.9 m below the camera) and rise from there, never through the ground.
+      const low = r - 1.35 - .07 * z, up = mod(rnd(i, 2.9) * (hh - low) + time * (.12 + .18 * s), hh - low);
+      b.push(mod(rnd(i, 1.7) * 2 * hw + time * (.35 + .35 * s), 2 * hw) - hw + .2 * Math.sin(time * .9 + i),
+        low + up + .15 * Math.sin(time * .6 + i * 2), z, r * Math.min(1, .05 + up / .5));
+    }
+    set('uBub', b, 4);
+  }
+});
+</script></body>

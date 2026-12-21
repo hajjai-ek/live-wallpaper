@@ -1,0 +1,52 @@
+<!DOCTYPE html><meta charset="utf-8"><body><script src="../shader.js"></script><script>
+runShader(`
+float ridge(float x,float s){ return fbm(vec2(x*s,s*7.))*.55+fbm(vec2(x*s*3.,s*3.))*.16; }
+vec3 aurora(vec2 p){
+  vec3 c=vec3(0);
+  for(int i=0;i<3;i++){
+    float k=float(i), t=iTime*(.035+.012*k);
+    float x=p.x*(.8+.25*k)+k*3.7;
+    float base=.02+.2*k+.30*(fbm(vec2(x*.7+t,k*5.+t*.6))-.5)*2.+.05*sin(x*2.6+t*5.);
+    float h=p.y-base;
+    float rays=.35+.65*pow(noise(vec2(x*9.+fbm(vec2(x*2.,t*3.))*5.,t*2.+k*9.)),1.4);
+    rays*=.6+.4*noise(vec2(x*34.+t*6.,k));
+    float body=smoothstep(-.035,.03,h)*exp(-max(h,0.)*(2.5+2.2*(1.-rays)));
+    float patchy=smoothstep(.22,.7,fbm(vec2(x*.55-t*1.4,k*11.)));
+    vec3 tint=mix(vec3(.10,.95,.52),vec3(.12,.55,.85),smoothstep(.0,.35,h));
+    tint=mix(tint,vec3(.62,.18,.75),smoothstep(.25,.75,h));
+    c+=tint*body*rays*patchy*(1.-.22*k);
+  }
+  return c;
+}
+vec3 sky(vec2 p){
+  vec3 c=mix(vec3(.018,.045,.075),vec3(.004,.008,.028),smoothstep(-.4,.9,p.y));
+  vec3 a=aurora(p);
+  vec2 s=rot(iTime*.0008)*(p-vec2(.35,.62));
+  float dim=1./(1.+3.*dot(a,vec3(.4)));
+  c+=(stars(s,10.,.4)+stars(s+5.,21.,.35)*.6+stars(s+2.,40.,.3)*.35)*dim;
+  return c+a*.95;
+}
+vec3 scene(vec2 uv){
+  vec2 p=uv; float par=iMouse.x*.02;
+  float lake=-.52;
+  bool water=p.y<lake; vec2 q=p; float depth=0.;
+  if(water){
+    depth=lake-p.y; q.y=lake+depth*2.5;
+    float rip=noise(vec2(p.x*7./(depth+.15),depth*90./(1.+depth*3.)-iTime*.9))-.5;
+    q.x+=rip*.05*smoothstep(0.,.2,depth); q.y+=rip*.09*smoothstep(0.,.25,depth);
+  }
+  vec3 c=sky(q);
+  float far=lake+.02+(ridge(q.x+par+4.,1.3)-.22)*1.15, near=lake-.02+ridge(q.x+par*2.5+11.,1.5)*.34;
+  float px=2./iRes.y;
+  vec3 glow=vec3(.02,.09,.08);
+  vec3 farC=mix(vec3(.012,.03,.045),glow,.35*smoothstep(.5,.0,far-q.y));
+  farC+=vec3(.05,.10,.11)*smoothstep(.5,.75,fbm(vec2(q.x*9.+par*9.,q.y*16.)))*smoothstep(-.28,.05,q.y);
+  c=mix(c,farC,smoothstep(px,-px,q.y-far));
+  float tree=near+.03*pow(1.-abs(fract((q.x+par*2.5)*26.+hash(vec2(floor((q.x+par*2.5)*26.),1.))*.3)-.5)*2.,1.6)*(.5+hash(vec2(floor((q.x+par*2.5)*26.),3.)));
+  c=mix(c,vec3(.004,.010,.014),smoothstep(px,-px,q.y-tree));
+  if(water) c=c*mix(.75,.5,smoothstep(0.,.5,depth))+vec3(.004,.012,.018);
+  c+=glow*.5*exp(-abs(p.y-lake)*28.);
+  c*=1.-.12*dot(uv*.55,uv*.55);
+  return pow(1.-exp(-c*1.5),vec3(.88));
+}`);
+</script></body>

@@ -1,0 +1,12 @@
+# Built by build.ps1
+/App/
+/dist/
+bin/
+obj/
+.vs/
+*.user
+
+# Personal scenes: listed in scenes.personal.json, never packaged or published
+/Web/scenes.personal.json
+/Web/scenes/blocks.html
+/Web/thumbs/blocks.jpg

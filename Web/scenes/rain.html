@@ -1,0 +1,62 @@
+<!DOCTYPE html><meta charset="utf-8"><body><script src="../shader.js"></script><script>
+runShader(`
+// Out-of-focus city lights; blur makes the discs bigger and softer.
+vec3 city(vec2 p,float blur){
+  vec3 c=mix(vec3(.030,.022,.055),vec3(.010,.016,.040),smoothstep(-.7,.9,p.y));
+  c+=vec3(.10,.045,.03)*exp(-pow((p.y+.35)*1.9,2.));
+  for(int L=0;L<3;L++){
+    float k=float(L), s=1.9+k*1.1; vec2 g=p*s+vec2(k*7.1+iMouse.x*.05*(k+1.),k*3.3);
+    vec2 id=floor(g);
+    for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
+      vec2 c0=id+vec2(x,y), h=hash2(c0+k*31.);
+      vec2 o=c0+.2+.6*h; float wy=(o.y-k*3.3)/s;
+      float on=step(hash(c0+k*17.+5.),.72)*exp(-pow((wy+.28)*1.7,2.));
+      if(on<.02) continue;
+      float r=mix(.13,.36,hash(c0+2.2))*(.55+.45*blur), e=mix(.02,.14,blur);
+      float d=length(g-o), disc=smoothstep(r+e,r-e,d)*(.75+.35*smoothstep(r*.5,r,d));
+      float hue=hash(c0+9.9);
+      vec3 t=hue<.42?vec3(1.,.55,.20):hue<.62?vec3(1.,.20,.16):hue<.82?vec3(.28,.62,1.):hue<.92?vec3(.25,1.,.62):vec3(1.,.35,.75);
+      float fl=.85+.15*sin(iTime*(.4+hue*1.2)+hue*50.);
+      c+=t*disc*on*fl*(.46-.08*k)/(.6+.4*blur);
+    }
+  }
+  return c;
+}
+// Returns lens offset (xy) and wiped-clear amount (z).
+vec3 slide(vec2 uv,float t,float s){
+  uv*=s; vec2 asp=vec2(5.,1.2);
+  float col=floor(uv.x*asp.x/ asp.y/ 1.); float cs=hash(vec2(col,s));
+  uv.y+=t*(.35+.25*cs)+cs*13.;
+  vec2 g=vec2(uv.x*asp.x/asp.y,uv.y*asp.y*.5); vec2 id=floor(g), f=fract(g)-vec2(.5,0.);
+  vec3 h=vec3(hash2(id+s*3.),hash(id+s*9.)); if(h.z>.62) return vec3(0);
+  float ph=fract(t*(.16+.1*h.x)+h.z*7.);
+  float fall=smoothstep(.2,1.,ph); float y=.94-.86*fall*fall;          // stick, then run down; never back up
+  float vis=smoothstep(0.,.1,ph)*smoothstep(1.,.92,ph);                // appear at the top, fade at the bottom
+  float x=(h.x-.5)*.5+sin(uv.y*9.+h.y*6.)*.05*(.5-abs(h.x-.5));
+  vec2 d=(f-vec2(x,y))*vec2(asp.y/asp.x,2./asp.y)*vec2(1.,1.);
+  float drop=smoothstep(.052,.030,length(d*vec2(1.,.8)))*vis;
+  float above=smoothstep(y-.01,y+.01,f.y)*smoothstep(1.,.2*y+.6,f.y)*vis;
+  float trail=smoothstep(.024,.010,abs(d.x))*above;
+  float by=fract(uv.y*9.+h.x)-.5; vec2 bd=vec2(d.x,by/9.);
+  float bead=smoothstep(.014,.007,length(bd))*above*step(.35,hash(vec2(floor(uv.y*9.),id.x)));
+  return vec3(d*drop*9.+bd*bead*16.,max(drop,max(trail*.75,bead)));
+}
+vec3 fixedDrops(vec2 uv,float t,float s){
+  uv*=s; vec2 id=floor(uv), f=fract(uv)-.5; vec3 h=vec3(hash2(id),hash(id+4.4));
+  vec2 d=f-(h.xy-.5)*.6; float life=fract(t*.045+h.z*9.); life=smoothstep(0.,.06,life)*smoothstep(1.,.5,life);
+  float r=mix(.07,.24,h.z*h.z)*life, m=smoothstep(r,r*.6,length(d))*step(.4,h.x);
+  return vec3(d*m*2.1,m);
+}
+vec3 scene(vec2 uv){
+  float t=iTime;
+  vec3 a=slide(uv,t,1.6), b=slide(uv+3.3,t*.9,2.7)*vec3(.8,.8,.9), c=fixedDrops(uv,t,13.), d=fixedDrops(uv+2.,t*1.3,26.);
+  vec2 off=a.xy+b.xy+c.xy*.55+d.xy*.3; float clear=clamp(a.z+b.z+c.z*.8+d.z*.6,0.,1.);
+  float fog=1.-clear;
+  vec3 col=city(uv-off*1.3,fog);
+  col=mix(col*1.2,col*.82+vec3(.020,.026,.040),fog);
+  col+=.10*clear*smoothstep(.1,.5,dot(off,vec2(-.6,.8)));
+  float fl=pow(noise(vec2(t*.23,3.)),14.)*noise(vec2(t*9.,1.)); col+=vec3(.25,.30,.45)*fl*(.7+.3*uv.y);
+  col*=1.-.16*dot(uv*.6,uv*.6);
+  return pow(1.-exp(-col*1.5),vec3(.9));
+}`);
+</script></body>

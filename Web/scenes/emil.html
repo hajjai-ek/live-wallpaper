@@ -1,0 +1,306 @@
+<!DOCTYPE html><meta charset="utf-8">
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#7fb4e6}canvas{position:fixed;inset:0;width:100vw;height:100vh;image-rendering:pixelated}</style>
+<body><canvas></canvas><script src="../common.js"></script><script src="flight.js"></script><script>
+// Emil, flying like Superman over endless low-poly country, drawn the way a PlayStation 1 would have:
+// tiny resolution, wobbly snapped vertices, 15-bit colour with dithering, and fog.
+// Point at him to make him look and lean; click him for a surprise stunt. Now and then he does one of his own.
+const cv = document.querySelector('canvas');
+const gl = cv.getContext('webgl2', { antialias: false, powerPreference: 'low-power' });
+
+// ---- small matrix kit (column-major, like WebGL) ----
+const M = {
+  mul(a, b) { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k]; o[c * 4 + r] = s; } return o; },
+  id: () => new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]),
+  T(x, y, z) { const m = M.id(); m[12] = x; m[13] = y; m[14] = z; return m; },
+  S(x, y, z) { const m = M.id(); m[0] = x; m[5] = y; m[10] = z; return m; },
+  R(axis, a) { const m = M.id(), c = Math.cos(a), s = Math.sin(a), [i, j] = axis === 'x' ? [5, 10] : axis === 'y' ? [0, 10] : [0, 5];
+    m[i] = c; m[j] = c; if (axis === 'x') { m[6] = s; m[9] = -s; } else if (axis === 'y') { m[2] = -s; m[8] = s; } else { m[1] = s; m[4] = -s; } return m; },
+  chain: (...ms) => ms.reduce((a, b) => M.mul(a, b)),
+  point(m, p) { return [0, 1, 2].map(r => m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r]); },
+  persp(fov, asp, n, f) { const t = 1 / Math.tan(fov / 2), m = new Float32Array(16); m[0] = t / asp; m[5] = t; m[10] = (f + n) / (n - f); m[11] = -1; m[14] = 2 * f * n / (n - f); return m; },
+  look(e, t, u) {
+    const sub = (a, b) => a.map((v, i) => v - b[i]), norm = a => { const l = Math.hypot(...a); return a.map(v => v / l); }, cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const z = norm(sub(e, t)), x = norm(cross(u, z)), y = cross(z, x);
+    return new Float32Array([x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -dot(x, e), -dot(y, e), -dot(z, e), 1]);
+  },
+  invert(m) { // general 4x4 inverse
+    const inv = new Float32Array(16), a = m;
+    inv[0] = a[5]*a[10]*a[15]-a[5]*a[11]*a[14]-a[9]*a[6]*a[15]+a[9]*a[7]*a[14]+a[13]*a[6]*a[11]-a[13]*a[7]*a[10];
+    inv[4] = -a[4]*a[10]*a[15]+a[4]*a[11]*a[14]+a[8]*a[6]*a[15]-a[8]*a[7]*a[14]-a[12]*a[6]*a[11]+a[12]*a[7]*a[10];
+    inv[8] = a[4]*a[9]*a[15]-a[4]*a[11]*a[13]-a[8]*a[5]*a[15]+a[8]*a[7]*a[13]+a[12]*a[5]*a[11]-a[12]*a[7]*a[9];
+    inv[12] = -a[4]*a[9]*a[14]+a[4]*a[10]*a[13]+a[8]*a[5]*a[14]-a[8]*a[6]*a[13]-a[12]*a[5]*a[10]+a[12]*a[6]*a[9];
+    inv[1] = -a[1]*a[10]*a[15]+a[1]*a[11]*a[14]+a[9]*a[2]*a[15]-a[9]*a[3]*a[14]-a[13]*a[2]*a[11]+a[13]*a[3]*a[10];
+    inv[5] = a[0]*a[10]*a[15]-a[0]*a[11]*a[14]-a[8]*a[2]*a[15]+a[8]*a[3]*a[14]+a[12]*a[2]*a[11]-a[12]*a[3]*a[10];
+    inv[9] = -a[0]*a[9]*a[15]+a[0]*a[11]*a[13]+a[8]*a[1]*a[15]-a[8]*a[3]*a[13]-a[12]*a[1]*a[11]+a[12]*a[3]*a[9];
+    inv[13] = a[0]*a[9]*a[14]-a[0]*a[10]*a[13]-a[8]*a[1]*a[14]+a[8]*a[2]*a[13]+a[12]*a[1]*a[10]-a[12]*a[2]*a[9];
+    inv[2] = a[1]*a[6]*a[15]-a[1]*a[7]*a[14]-a[5]*a[2]*a[15]+a[5]*a[3]*a[14]+a[13]*a[2]*a[7]-a[13]*a[3]*a[6];
+    inv[6] = -a[0]*a[6]*a[15]+a[0]*a[7]*a[14]+a[4]*a[2]*a[15]-a[4]*a[3]*a[14]-a[12]*a[2]*a[7]+a[12]*a[3]*a[6];
+    inv[10] = a[0]*a[5]*a[15]-a[0]*a[7]*a[13]-a[4]*a[1]*a[15]+a[4]*a[3]*a[13]+a[12]*a[1]*a[7]-a[12]*a[3]*a[5];
+    inv[14] = -a[0]*a[5]*a[14]+a[0]*a[6]*a[13]+a[4]*a[1]*a[14]-a[4]*a[2]*a[13]-a[12]*a[1]*a[6]+a[12]*a[2]*a[5];
+    inv[3] = -a[1]*a[6]*a[11]+a[1]*a[7]*a[10]+a[5]*a[2]*a[11]-a[5]*a[3]*a[10]-a[9]*a[2]*a[7]+a[9]*a[3]*a[6];
+    inv[7] = a[0]*a[6]*a[11]-a[0]*a[7]*a[10]-a[4]*a[2]*a[11]+a[4]*a[3]*a[10]+a[8]*a[2]*a[7]-a[8]*a[3]*a[6];
+    inv[11] = -a[0]*a[5]*a[11]+a[0]*a[7]*a[9]+a[4]*a[1]*a[11]-a[4]*a[3]*a[9]-a[8]*a[1]*a[7]+a[8]*a[3]*a[5];
+    inv[15] = a[0]*a[5]*a[10]-a[0]*a[6]*a[9]-a[4]*a[1]*a[10]+a[4]*a[2]*a[9]+a[8]*a[1]*a[6]-a[8]*a[2]*a[5];
+    const det = a[0] * inv[0] + a[1] * inv[4] + a[2] * inv[8] + a[3] * inv[12];
+    return inv.map(v => v / det);
+  }
+};
+
+// ---- building meshes out of boxes ----
+const rgb = h => [(h >> 16 & 255) / 255, (h >> 8 & 255) / 255, (h & 255) / 255];
+function box(list, m, col) { // m maps the unit cube (-.5….5) into place
+  const c = [[-.5, -.5, -.5], [.5, -.5, -.5], [.5, .5, -.5], [-.5, .5, -.5], [-.5, -.5, .5], [.5, -.5, .5], [.5, .5, .5], [-.5, .5, .5]].map(p => M.point(m, p));
+  for (const f of [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [3, 7, 6, 2], [0, 4, 7, 3], [1, 2, 6, 5]])
+    for (const i of [f[0], f[1], f[2], f[0], f[2], f[3]]) list.push(...c[i], ...col);
+}
+const part = (list, base, [x, y, z], [w, h, d], col, rot = M.id()) => box(list, M.chain(base, M.T(x, y, z), rot, M.S(w, h, d)), rgb(col));
+function cone(list, m, sides, r, h, col, y0 = 0) { // a low-poly cone (for trees)
+  const c = rgb(col);
+  for (let i = 0; i < sides; i++) {
+    const a = i / sides * 2 * Math.PI, b = (i + 1) / sides * 2 * Math.PI;
+    const p = [[Math.cos(a) * r, y0, Math.sin(a) * r], [Math.cos(b) * r, y0, Math.sin(b) * r], [0, y0 + h, 0]].map(q => M.point(m, q));
+    list.push(...p[0], ...c, ...p[2], ...c, ...p[1], ...c, ...p[0], ...c, ...p[1], ...c, ...[0, y0, 0].map((v, k) => M.point(m, [0, y0, 0])[k]), ...c);
+  }
+}
+
+// Emil, standing in his own coordinates: feet at y = 0, 1.8 m tall, facing +z.
+const SKIN = 0xefc39f, HAIR = 0xecc76a, HAIR2 = 0xc99a45, NAVY = 0x1f2c5c, NAVY2 = 0x141d40, TIE = 0xc8202c, SHIRT = 0xf1f2f4, SHOE = 0x18181b, EYE = 0x2fae55;
+const armL = [], armR = [], body = [], head = [], mullet = [], tie = [];
+{
+  const I = M.id();
+  for (const s of [-1, 1]) {
+    part(body, I, [s * .11, .48, 0], [.17, .86, .19], NAVY);
+    part(body, I, [s * .11, .03, .05], [.18, .10, .30], SHOE);
+  }
+  // the classic pose: his left fist punches forward, his right arm lies back along his body
+  // (each arm is its own mesh around its shoulder, so stunts can move it)
+  const LA = M.T(.26, -1.43, 0), RA = M.T(-.28, -1.40, 0);
+  part(armL, LA, [-.26, 1.79, 0], [.15, .74, .17], NAVY, M.R('z', .09));
+  part(armL, LA, [-.22, 2.18, .01], [.09, .05, .14], SHIRT);
+  part(armL, LA, [-.215, 2.27, .01], [.12, .13, .15], SKIN);
+  part(armR, RA, [.30, 1.10, .02], [.14, .66, .16], NAVY, M.R('z', .05));
+  part(armR, RA, [.317, .75, .03], [.10, .05, .13], SHIRT);
+  part(armR, RA, [.32, .66, .04], [.09, .14, .13], SKIN);                                     // open hand at his hip
+  part(body, I, [0, 1.17, 0], [.50, .62, .27], NAVY);                                       // jacket
+  part(body, I, [0, .92, 0], [.48, .12, .25], NAVY2);                                       // belt line
+  part(body, I, [0, 1.33, .13], [.16, .26, .02], SHIRT);                                    // shirt front
+  for (const s of [-1, 1]) part(body, I, [s * .095, 1.30, .14], [.07, .30, .02], NAVY2, M.R('z', s * .35)); // lapels
+  for (const s of [-1, 1]) part(body, I, [s * .26, 1.43, 0], [.16, .14, .22], NAVY);        // shoulders
+  part(body, I, [0, 1.50, 0], [.13, .10, .13], SKIN);                                       // neck
+  part(tie, I, [0, 0, 0], [.065, .055, .035], TIE);                                          // knot
+  part(tie, I, [0, -.17, 0], [.075, .30, .02], TIE);
+  part(tie, I, [0, -.32, 0], [.055, .055, .02], TIE, M.R('z', Math.PI / 4));
+  // head, around the top of the neck
+  part(head, I, [0, .16, 0], [.25, .29, .26], SKIN);
+  for (const s of [-1, 1]) {
+    part(head, I, [s * .062, .19, .131], [.075, .045, .01], 0xffffff);
+    part(head, I, [s * .056, .19, .137], [.036, .045, .01], EYE);
+    part(head, I, [s * .056, .19, .140], [.016, .022, .01], 0x0d1a10);
+    part(head, I, [s * .066, .237, .134], [.085, .022, .02], HAIR2);
+    part(head, I, [s * .133, .16, -.01], [.03, .075, .06], SKIN);
+    part(head, I, [s * .137, .255, -.03], [.035, .13, .22], HAIR);                           // short sides
+  }
+  part(head, I, [0, .145, .145], [.045, .065, .04], 0xe5ad8a);                               // nose
+  part(head, I, [0, .075, .133], [.085, .018, .01], 0xb0614f);                              // mouth
+  part(head, I, [0, .318, -.005], [.285, .07, .29], HAIR);                                   // top, cut short
+  part(head, I, [.02, .29, .13], [.25, .07, .06], HAIR, M.R('z', -.12));                    // fringe
+  part(head, I, [-.07, .355, .07], [.12, .06, .14], HAIR2, M.R('x', .25));                  // a tuft
+  part(head, I, [0, .245, -.14], [.28, .19, .045], HAIR);                                   // back of the head
+  // the mullet, hanging from the back of the head
+  part(mullet, I, [0, -.02, 0], [.24, .07, .04], HAIR2); // just the neat edge of the short back
+}
+// One lock of hair: hangs from its root (0,0,0) towards -z, so it can be swung by the wind.
+const lockMesh = { a: [], b: [], c: [] };
+box(lockMesh.a, M.chain(M.T(0, 0, -.5), M.S(1, 1, 1)), rgb(HAIR));
+box(lockMesh.b, M.chain(M.T(0, 0, -.5), M.S(1, 1, 1)), rgb(HAIR2));
+box(lockMesh.c, M.chain(M.T(0, 0, -.5), M.S(1, 1, 1)), rgb(0xf8e3a0));                        // sunlit highlight
+// where the locks grow (head coordinates), their size and colour
+const LOCKS = [];
+for (const [x, z] of [[-.10, .10], [-.035, .11], [.035, .11], [.10, .10], [-.11, .02], [-.04, .03], [.04, .03], [.11, .02], [-.10, -.06], [0, -.05], [.10, -.06]])
+  LOCKS.push({ p: [x, .345 - Math.abs(x) * .12, z], s: [.07, .035, .11 + Math.random() * .05], k: ['a', 'b', 'c'][LOCKS.length % 3], ph: Math.random() * 7 });
+for (const x of [-.09, 0, .09]) LOCKS.push({ p: [x, .30, -.145], s: [.08, .04, .09], k: x ? 'b' : 'a', ph: Math.random() * 7, back: true });
+// streaks of wind rushing past him (off: at this resolution they read as sticks)
+const SHOW_STREAKS = false;
+const streaks = Array.from({ length: 9 }, () => ({ x: (Math.random() - .5) * 5, y: (Math.random() - .5) * 2.6, z: Math.random() * 16, l: .5 + Math.random() * .8, v: 18 + Math.random() * 10 }));
+// A tree: trunk and two cones, 1 unit tall; and a cloud made of boxes.
+const treeMesh = [], cloudMesh = [];
+box(treeMesh, M.chain(M.T(0, .12, 0), M.S(.10, .24, .10)), rgb(0x6b4a2b));
+cone(treeMesh, M.id(), 6, .36, .52, 0x2f7d3a, .18); cone(treeMesh, M.id(), 6, .27, .45, 0x3c9445, .52);
+for (const [x, y, z, w, h, d] of [[0, 0, 0, 1.6, .7, 1.1], [.55, .32, .1, .9, .6, .8], [-.5, .25, -.1, 1, .5, .9], [.1, .5, -.05, .8, .5, .7], [-.9, -.05, .2, .7, .35, .6]])
+  box(cloudMesh, M.chain(M.T(x, y, z), M.S(w, h, d)), [1, 1, 1]);
+
+// ---- the GPU side ----
+const VS = `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aPos; layout(location=1) in vec3 aCol;
+uniform mat4 uVP, uM; uniform int uMode; uniform float uBase, uFrac, uTime; uniform vec2 uRes;
+out vec3 vW, vCol;
+const float CELL=8.;
+float hash(vec2 p){ p=mod(p,1024.); vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
+float vnoise(vec2 p){ vec2 i=floor(p), f=p-i; f=f*f*(3.-2.*f);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y); }
+float height(vec2 p){ // repeats every 131072 units, so the flight never runs out of numbers
+  float h=0., a=1., f=1./128.; for(int i=0;i<4;i++){ h+=a*vnoise(p*f); a*=.5; f*=2.; }
+  float m=smoothstep(.45,.75,vnoise(p/512.+7.));
+  return (h/1.875-.42)*95.+m*m*55.*vnoise(p/64.+3.);
+}
+vec3 ground(float h){
+  if(h<.5) return vec3(.13,.42,.72);
+  if(h<3.) return vec3(.86,.80,.56);
+  if(h<40.) return mix(vec3(.36,.66,.27),vec3(.24,.50,.22),clamp(h/40.,0.,1.));
+  if(h<66.) return vec3(.47,.44,.40);
+  return vec3(.84,.87,.93);
+}
+void main(){
+  vec3 w; vCol=aCol;
+  if(uMode==1){ // terrain: a grid that slides under Emil
+    vec2 g=aPos.xz; vec2 n=vec2(g.x,uBase+g.y)*CELL; float h=height(n);
+    vCol=ground(h)*(.94+.12*hash(n*.37)); if(h<.5){ h=.3*sin(uTime*1.3+n.x*.07+n.y*.05); }
+    w=vec3(g.x*CELL,h,g.y*CELL-uFrac);
+  } else if(uMode==2){ // trees, one per 16-unit cell, many skipped
+    int id=gl_InstanceID; vec2 c=vec2(float(id%90)-45.,float(id/90)-47.)+vec2(0.,floor(uBase/2.));
+    if(hash(c+9.)<.42){ vW=vec3(0); gl_Position=vec4(2.,2.,2.,1.); return; }
+    vec2 j=vec2(hash(c*1.7+1.),hash(c*2.3+5.)); vec2 n=(c+.2+.6*j)*16.; float h=height(n);
+    float keep=step(.42,hash(c+9.))*step(3.5,h)*step(h,42.)*step(.35,vnoise(n/90.));
+    float s=keep*(5.+6.*hash(c+3.));
+    w=vec3(aPos.x*s+n.x,aPos.y*s+h-.3,aPos.z*s+n.y-uBase*CELL-uFrac);
+  } else w=(uM*vec4(aPos,1.)).xyz;
+  vW=w;
+  vec4 c=uVP*vec4(w,1.);
+  vec2 g=uRes*.5; c.xy=floor(c.xy/c.w*g+.5)/g*c.w; // snap to the pixel grid, the PS1 wobble
+  gl_Position=c;
+}`;
+const FS = `#version 300 es
+precision highp float; precision highp int;
+in vec3 vW, vCol; out vec4 o;
+uniform vec3 uCam, uSun; uniform int uMode; uniform float uFogN, uFogF;
+uniform vec3 uHorizon;
+const float B[16]=float[16](0.,8.,2.,10.,12.,4.,14.,6.,3.,11.,1.,9.,15.,7.,13.,5.);
+vec3 ps1(vec3 c){ ivec2 p=ivec2(gl_FragCoord.xy)&3; return floor(c*31.+B[p.y*4+p.x]/16.)/31.; }
+void main(){
+  vec3 n=normalize(cross(dFdx(vW),dFdy(vW))); if(dot(n,uCam-vW)<0.) n=-n;
+  float l=uMode==3?.82+.18*max(dot(n,uSun),0.):.42+.68*max(dot(n,uSun),0.);
+  vec3 c=vCol*l*vec3(1.02,1.,.96);
+  float d=length(vW-uCam); c=mix(c,uHorizon,smoothstep(uFogN,uFogF,d));
+  o=vec4(ps1(c),1.);
+}`;
+const SKY = `#version 300 es
+precision highp float;
+uniform mat4 uInv; uniform vec3 uCam, uSun, uHorizon; uniform vec2 uRes; out vec4 o;
+const float B[16]=float[16](0.,8.,2.,10.,12.,4.,14.,6.,3.,11.,1.,9.,15.,7.,13.,5.);
+void main(){
+  vec2 ndc=gl_FragCoord.xy/uRes*2.-1.; vec4 p=uInv*vec4(ndc,1.,1.); vec3 d=normalize(p.xyz/p.w-uCam);
+  vec3 c=mix(uHorizon,vec3(.20,.47,.86),pow(clamp(d.y*1.4+.02,0.,1.),.7));
+  float s=max(dot(d,uSun),0.); c+=vec3(1.,.93,.75)*(pow(s,90.)*.8+pow(s,9.)*.12); c=mix(c,vec3(1.,.98,.9),step(.9965,s));
+  ivec2 q=ivec2(gl_FragCoord.xy)&3; o=vec4(floor(c*31.+B[q.y*4+q.x]/16.)/31.,1.);
+}`;
+const compile = (vs, fs) => {
+  const p = gl.createProgram();
+  for (const [t, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+    const s = gl.createShader(t); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) window.__shaderError = (window.__shaderError || '') + gl.getShaderInfoLog(s);
+    gl.attachShader(p, s);
+  }
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) window.__shaderError = (window.__shaderError || '') + gl.getProgramInfoLog(p);
+  return p;
+};
+const prog = compile(VS, FS), sky = compile(`#version 300 es
+void main(){ gl_Position=vec4(gl_VertexID==1?3.:-1., gl_VertexID==2?3.:-1., 1., 1.); }`, SKY);
+const mesh = data => {
+  const vao = gl.createVertexArray(), buf = gl.createBuffer(); gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+  gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+  return { vao, n: data.length / 6 };
+};
+const grid = [], gridIndex = []; // terrain cells: x from -64 to 64, z from -90 (behind) to 14 (ahead)
+for (let z = -90; z < 14; z++) for (let x = -64; x < 64; x++) { const q = (z + 90) * 129 + x + 64; gridIndex.push(q, q + 1, q + 130, q, q + 130, q + 129); }
+for (let z = -90; z <= 14; z++) for (let x = -64; x <= 64; x++) grid.push(x, 0, z, 0, 0, 0);
+const ringMesh = []; // the sonic boom: a ring of little boxes
+for (let i = 0; i < 40; i++) box(ringMesh, M.chain(M.R('z', i / 40 * 2 * Math.PI), M.T(1, 0, 0), M.S(.05, .16, .05)), [1, 1, 1]);
+const puffMesh = []; box(puffMesh, M.id(), [1, 1, 1]);
+const puffs = [], rings = []; let puffClock = 0;
+const G = { ring: mesh(ringMesh), puff: mesh(puffMesh), armL: mesh(armL), armR: mesh(armR), body: mesh(body), head: mesh(head), mullet: mesh(mullet), tie: mesh(tie), lockA: mesh(lockMesh.a), lockB: mesh(lockMesh.b), lockC: mesh(lockMesh.c), streak: mesh(cloudMesh.slice(0, 216)), tree: mesh(treeMesh), cloud: mesh(cloudMesh), ground: mesh(grid) };
+gl.bindVertexArray(G.ground.vao); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(gridIndex), gl.STATIC_DRAW); G.ground.index = gridIndex.length;
+const U = n => gl.getUniformLocation(prog, n), UV = n => gl.getUniformLocation(sky, n);
+
+// ---- the flight ----
+const SPEED = 34, PERIOD = 131072, SUN = (() => { const v = [-.45, .62, .64], l = Math.hypot(...v); return v.map(x => x / l); })();
+const HORIZON = [.72, .85, .95];
+const clouds = Array.from({ length: 16 }, (_, i) => {
+  const side = i % 2 ? 1 : -1;
+  return { x: side * (45 + Math.random() * 260), y: 85 + Math.random() * 80, z: 60 - Math.random() * 820, s: 9 + Math.random() * 16, r: Math.random() * 6 };
+});
+let scroll = 0, prev = 0; const flight = new Flight();
+function resize() {
+  const q = window.wallpaper?.settings.quality || 1, h = Math.round(270 * Math.max(.5, q)), w = Math.round(h * innerWidth / innerHeight);
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+}
+requestAnimationFrame(function frame(t) {
+  requestAnimationFrame(frame);
+  if (window.__shaderError) return;
+  resize();
+  const dt = prev ? Math.min(t - prev, 100) / 1000 : 0, time = t / 1000; prev = t;
+  scroll = (scroll + SPEED * dt) % PERIOD;
+  const base = Math.floor(scroll / 8), frac = scroll - base * 8;
+
+  // how he flies (mouse, clicks and stunts) lives in flight.js, shared with the realistic scene
+  const asp = cv.width / cv.height, f = flight.update(dt, time), cam = f.cam;
+  const P = M.persp(.78, asp, .3, 900); P[8] -= .27 * (asp / 1.78); // push him to the right of the screen
+  const V = M.look(cam, f.target, [0, 1, 0]), VP = M.mul(P, V);
+  flight.screen(VP);
+
+  gl.viewport(0, 0, cv.width, cv.height);
+  gl.disable(gl.DEPTH_TEST); gl.useProgram(sky);
+  gl.uniformMatrix4fv(UV('uInv'), false, M.invert(VP)); gl.uniform3fv(UV('uCam'), cam); gl.uniform3fv(UV('uSun'), SUN);
+  gl.uniform3fv(UV('uHorizon'), HORIZON); gl.uniform2f(UV('uRes'), cv.width, cv.height); gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  gl.enable(gl.DEPTH_TEST); gl.clear(gl.DEPTH_BUFFER_BIT); gl.useProgram(prog);
+  gl.uniformMatrix4fv(U('uVP'), false, VP); gl.uniform2f(U('uRes'), cv.width, cv.height); gl.uniform3fv(U('uCam'), cam); gl.uniform3fv(U('uSun'), SUN);
+  gl.uniform3fv(U('uHorizon'), HORIZON); gl.uniform1f(U('uBase'), base); gl.uniform1f(U('uFrac'), frac); gl.uniform1f(U('uTime'), time);
+  const draw = (g, mode, m = M.id(), fog = [250, 720], count = 1) => {
+    gl.uniform1i(U('uMode'), mode); gl.uniformMatrix4fv(U('uM'), false, m); gl.uniform1f(U('uFogN'), fog[0]); gl.uniform1f(U('uFogF'), fog[1]);
+    gl.bindVertexArray(g.vao); g.index ? gl.drawElements(gl.TRIANGLES, g.index, gl.UNSIGNED_INT, 0) : count > 1 ? gl.drawArraysInstanced(gl.TRIANGLES, 0, g.n, count) : gl.drawArrays(gl.TRIANGLES, 0, g.n);
+  };
+  draw(G.ground, 1); draw(G.tree, 2, M.id(), [250, 720], 90 * 55);
+  for (const k of clouds) { // he flies towards us, so clouds come from behind the camera and fall away behind him, just like the ground
+    k.z -= SPEED * dt; if (k.z < -760) k.z += 820; const z = k.z;
+    draw(G.cloud, 3, M.chain(M.T(k.x, k.y, z), M.R('y', k.r), M.S(k.s, k.s * .8, k.s)), [300, 760]);
+  }
+  // Emil: standing model turned to fly forward (+z), face down, head up to look ahead
+  const E = f.body, H = f.head;
+  draw(G.body, 0, E, [1e4, 2e4]);
+  draw(G.armL, 0, M.chain(E, M.T(-.26, 1.43, 0), M.R('z', f.arms[0]), M.R('x', f.arms[1])), [1e4, 2e4]);
+  draw(G.armR, 0, M.chain(E, M.T(.28, 1.40, 0), M.R('z', f.arms[2]), M.R('x', f.arms[3])), [1e4, 2e4]);
+  draw(G.head, 0, H, [1e4, 2e4]);
+  // a trail of vapour from his feet draws the shape of each stunt in the air
+  if (flight.stunt) for (puffClock += dt; puffClock > .018; puffClock -= .018) { const p = M.point(E, [0, .1, 0]); p[2] -= SPEED * (puffClock - .018); puffs.push({ p, age: puffClock - .018, r: Math.random() * 6 }); }
+  for (const p of puffs) {
+    p.age += dt; p.p[2] -= SPEED * dt; const k = p.age / .9; /* it hangs in the air while he flies on, like the clouds */ if (k >= 1 || p.p[2] > f.base[2] + 2.5) continue; // (not right in front of the camera)
+    const s = .16 * (1 - k) * Math.min(1, k * 8); draw(G.puff, 3, M.chain(M.T(...p.p), M.R('y', p.r + p.age), M.R('x', p.r), M.S(s, s, s)), [1e4, 2e4]);
+  }
+  while (puffs.length && puffs[0].age > .9) puffs.shift();
+  if (flight.boomed) rings.push({ p: [...f.emil], age: 0 });
+  for (const r of rings) {
+    r.age += dt; r.p[2] -= SPEED * dt; const k = r.age / .7; if (k >= 1) continue;
+    const s = .4 + 3.4 * Math.sqrt(k); draw(G.ring, 3, M.chain(M.T(...r.p), M.S(s, s, 1 - k)), [1e4, 2e4]);
+  }
+  while (rings.length && rings[0].age > .7) rings.shift();
+  draw(G.mullet, 0, M.chain(H, M.T(0, .16, -.14)), [1e4, 2e4]);
+  draw(G.tie, 0, M.chain(E, M.T(0, 1.42, .15), M.R('x', -.2 - f.tie[0]), M.R('z', f.tie[1])), [1e4, 2e4]);
+  // hair in the wind: every lock flutters on its own, harder during stunts
+  const gust = (flight.stunt ? 1.8 : 1) * (1 + .35 * Math.sin(time * .7));
+  for (const L of LOCKS) {
+    const w = Math.sin(time * 17 + L.ph) * .22 + Math.sin(time * 29 + L.ph * 2) * .1;
+    const lift = (L.back ? -.75 : -.02) + w * gust * .7, twist = Math.sin(time * 11 + L.ph) * .15 * gust;
+    draw(L.k === 'a' ? G.lockA : L.k === 'b' ? G.lockB : G.lockC, 0, M.chain(H, M.T(...L.p), M.R('x', lift), M.R('z', twist), M.S(...L.s)), [1e4, 2e4]);
+  }
+  // wind streaks rushing past
+  for (const s of (SHOW_STREAKS ? streaks : [])) {
+    s.z -= s.v * dt; if (s.z < -6) { s.z = 10 + Math.random() * 6; s.x = (Math.random() - .5) * 5; s.y = (Math.random() - .5) * 2.6; }
+    if (Math.hypot(s.x, s.y) < .9) continue; // never through him
+    draw(G.streak, 3, M.chain(M.T(f.base[0] + s.x, f.base[1] + s.y, f.base[2] + s.z), M.S(.028, .028, s.l * (flight.stunt ? 1.5 : 1))), [1e4, 2e4]);
+  }
+});
+</script></body>

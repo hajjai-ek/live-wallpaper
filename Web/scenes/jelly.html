@@ -1,0 +1,37 @@
+<!DOCTYPE html><meta charset="utf-8"><body><script src="../shader.js"></script><script>
+// Glowing jellyfish drifting through the deep sea. They swim in pulses, slowest when their bell is wide open.
+const J = Array.from({ length: 7 }, (_, i) => ({ x: ((i * .618) % 1) * 2 - 1, y: Math.random() * 2 - 1, s: [.36, .20, .27, .13, .16, .11, .23][i], ph: i * 1.9, hue: i % 3, a: 0 }));
+runShader(`
+uniform vec4 uJ[7]; uniform vec3 uK[7]; // place, size, phase; lean, colour, age of the pulse
+vec3 tint(float h){ return h<.5?vec3(.25,.62,1.):h<1.5?vec3(1.,.36,.72):vec3(.60,.42,1.); }
+vec3 scene(vec2 uv){
+  float t=iTime, y=uv.y*.5+.5; vec3 c=mix(vec3(.001,.006,.022),vec3(.006,.060,.115),pow(y,1.6));
+  vec2 lp=vec2(uv.x*.9+(1.-uv.y)*.12,uv.y); float ray=noise(vec2(lp.x*3.2/(1.6-uv.y*.45),t*.10))*noise(vec2(lp.x*8./(1.6-uv.y*.45)+4.,t*.16)); c+=vec3(.04,.17,.22)*ray*pow(y,2.)*1.5;
+  for(int L=0;L<2;L++){ float k=float(L), s=9.+k*8.; vec2 g=uv*s+vec2(sin(t*.1+k)*.8,t*(.05+.04*k)); vec2 id=floor(g),f=g-id; vec2 o=.2+.6*hash2(id+k*9.); float d=length(f-o); c+=vec3(.25,.55,.65)*smoothstep(.055,.0,d)*step(hash(id+3.),.5)*(.22-.08*k)*(.6+.4*sin(t+id.x*7.)); }
+  for(int i=6;i>=0;i--){
+    vec4 j=uJ[i]; vec2 d=uv-j.xy; float S=j.z; if(dot(d,d)>S*S*17.) continue;
+    d=rot(uK[i].x)*d/S; vec3 tc=tint(uK[i].y); float pul=uK[i].z, w=1.-.20*pul, h=.74+.16*pul, far=smoothstep(.07,.30,S)*.6+.4; // bell: narrow and tall when it pushes
+    c+=tc*.16*exp(-dot(d-vec2(0,.2),d-vec2(0,.2))*1.5)*far*smoothstep(4.1,2.5,length(d));
+    if(d.y>-3.7&&abs(d.x)<1.5){
+      float down=-d.y; if(down>-.15){ // long thin arms, and frilly ones in the middle
+        float fade=smoothstep(3.6,.2,down)*smoothstep(-.12,.1,down)*smoothstep(1.48,.95,abs(d.x)), sway=down*down*.045;
+        for(int k=0;k<8;k++){ float fk=float(k)/7.*2.-1.; float x=fk*w*(.90-.10*down)+(.08+sway)*sin(down*2.3-t*1.25+j.w+fk*1.7); float e=abs(d.x-x); c+=tc*(.0065/(e+.012))*fade*.42*far*smoothstep(1.3+2.2*hash(vec2(float(k),float(i))),.6,down*.8); }
+        for(int k=0;k<3;k++){ float fk=float(k)-1.; float x=fk*.20+.12*down*sin(down*2.-t*1.1+j.w+fk); float wd=.085*(1.+.5*sin(down*17.+fk*4.-t*1.5))*smoothstep(2.1,.0,down); float e=abs(d.x-x); c+=mix(tc,vec3(1.),.35)*smoothstep(wd,wd*.25,e)*.30*smoothstep(2.1,.3,down)*step(-.05,down)*far; } }
+      vec2 b=vec2(d.x/w,d.y/h); float r=length(b), low=-.10+.05*cos(b.x*22.)*(.5+.5*pul);
+      if(r<1.03&&d.y>low){ float z=sqrt(max(1.-r*r,0.)), rim=pow(1.-z,2.2), a=atan(b.x,b.y+.35); float ribs=pow(.5+.5*cos(a*15.),6.)*smoothstep(.15,.75,r);
+        float in_=smoothstep(1.03,.99,r)*smoothstep(low,low+.05,d.y); vec3 b2=tc*(.16+.95*rim+.35*ribs)+vec3(.8,.9,1.)*rim*rim*.65;
+        for(int k=0;k<4;k++){ float ak=float(k)*1.571+.5+j.w*.05; vec2 o=vec2(cos(ak)*.25,.38+sin(ak)*.10); vec2 e=(d-o)*vec2(1.,1.9); float q=length(e), open=smoothstep(-.02,.05,dot(e,-vec2(cos(ak),sin(ak)))+.07); b2+=mix(tc,vec3(1.,.85,.8),.3)*smoothstep(.055,.0,abs(q-.105))*.34*(1.-.85*open); }
+        b2+=vec3(1.)*.35*smoothstep(.22,.0,length((b-vec2(-.38,.62))*vec2(1.,1.8))); c=mix(c,c*.45+b2*far,in_); }
+      float edge=smoothstep(.05,.0,abs(d.y-low))*step(abs(d.x),w*.99); c+=tc*edge*.40*far;
+    }
+  }
+  c*=1.-.12*dot(uv*.6,uv*.6); return pow(1.-exp(-c*2.1),vec3(.84));
+}`, { fps: 30, scale: .75, frame(set, t, dt, asp) {
+  for (const j of J) {
+    j.ph += dt * (1.5 - j.s * 2.2); const p = Math.pow(Math.max(0, Math.sin(j.ph)), 2); j.pul = p; j.lean = .22 * Math.sin(t * .13 + j.s * 40);
+    const v = (.018 + .15 * p) * (.35 + j.s * 1.6); j.y += Math.cos(j.lean) * v * dt; j.x += Math.sin(j.lean) * v * dt / asp;
+    if (j.y > 1 + j.s * 4) { j.y = -1 - j.s * 1.2; j.x = Math.random() * 1.8 - .9; }
+  }
+  set('uJ', J.flatMap(j => [j.x * asp, j.y, j.s, j.ph % 628]), 4); set('uK', J.flatMap(j => [-j.lean, j.hue, j.pul]), 3);
+} });
+</script></body>

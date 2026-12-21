@@ -1,0 +1,31 @@
+<!DOCTYPE html><meta charset="utf-8"><body><script src="../shader.js"></script><script>
+// The inside of a lava lamp: wax that warms, rises, cools and sinks.
+const blobs = Array.from({ length: 13 }, (_, i) => ({ x: Math.random() * 2 - 1, y: Math.random() * 2 - 1, r: .15 + .17 * Math.random() ** 1.5, heat: Math.random(), vx: 0, vy: 0, s: i * 1.7 }));
+runShader(`
+uniform vec3 uB[13];
+float field(vec2 p){ float f=0.; for(int i=0;i<13;i++){ vec2 d=p-uB[i].xy; f+=uB[i].z*uB[i].z/(dot(d,d)+.002); }
+  f+=.075/pow(max(p.y+1.12,.02),1.6)*.55+.040/pow(max(1.10-p.y,.02),1.6)*.5; return f; } // pools at the bottom and top
+vec3 scene(vec2 uv){
+  float f=field(uv), e=.006; vec2 g=vec2(field(uv+vec2(e,0))-f,field(uv+vec2(0,e))-f)/e;
+  float y=uv.y*.5+.5, cyc=iTime*.012; vec3 hot=.5+.5*cos(2.*PI*(cyc+vec3(.0,.18,.36))), deep=.5+.5*cos(2.*PI*(cyc+.52+vec3(.0,.20,.33)));
+  hot=mix(hot,vec3(1.,.36,.10),.55); deep=mix(deep,vec3(.34,.05,.50),.75); vec3 bg=mix(deep*.50+hot*.10,deep*.16,smoothstep(-.1,1.1,y)); bg+=hot*.30*exp(-(uv.y+1.)*1.7);
+  bg+=hot*.13*smoothstep(.25,1.,f)*(1.-.4*y);                                                            // light round the wax
+  float d=1.-1./max(f,.001), in_=smoothstep(-.006,.012,d);
+  vec3 n=normalize(vec3(-g/(f*f)*.55*smoothstep(.85,.15,d),.12+1.1*sqrt(clamp(d,0.,1.))));
+  float lit=.5+.5*dot(n,normalize(vec3(-.15,-.75,.55))), rim=pow(1.-n.z,2.);
+  vec3 wax=mix(hot*.50,min(hot*1.35+.12,1.2),lit)*(1.10-.35*y)+hot*vec3(1.,.8,.6)*.35*smoothstep(.0,.35,d)*(1.-y); wax+=rim*deep*.35;
+  wax+=pow(max(dot(n,normalize(vec3(-.45,.55,.75))),0.),70.)*.55+pow(max(dot(n,normalize(vec3(.6,.2,.6))),0.),24.)*.10;
+  vec3 c=mix(bg,wax,in_); c*=1.-.13*dot(uv*.6,uv*.6); return pow(clamp(c,0.,1.),vec3(.92));
+}`, {
+  scale: .7, fps: 30,
+  frame(set, t, dt, asp) {
+    for (const b of blobs) {
+      b.heat += dt * (b.y < -.75 ? .16 : b.y > .75 ? -.16 : -.012 * (b.heat - .5)); b.heat = Math.min(1, Math.max(0, b.heat));
+      b.vy += dt * ((b.heat - .5) * .10 - b.vy * .55); b.vx += dt * (.030 * Math.sin(t * .13 + b.s) - b.x * .006 - b.vx * .5);
+      for (const o of blobs) if (o !== b) { const dx = (b.x - o.x) * asp, dy = b.y - o.y, d = Math.hypot(dx, dy) + .01, m = (b.r + o.r) * 1.15; if (d < m) { b.vx += dt * dx / d * (m - d) * .09; b.vy += dt * dy / d * (m - d) * .05; } }
+      b.x = Math.max(-1.02, Math.min(1.02, b.x + b.vx * dt)); b.y = Math.max(-1.08, Math.min(1.08, b.y + b.vy * dt));
+    }
+    set('uB', blobs.flatMap(b => [b.x * asp, b.y, b.r * .62]), 3);
+  }
+});
+</script></body>

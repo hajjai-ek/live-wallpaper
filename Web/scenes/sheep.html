@@ -1,0 +1,204 @@
+<!DOCTYPE html><meta charset="utf-8">
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#5d8f3f}canvas{position:fixed;inset:0;width:100vw;height:100vh}</style>
+<body><canvas></canvas><script src="../common.js"></script><script>
+// A meadow with a pond. Pick a sheep up with the mouse and throw it: into the water if you like. It swims out, shakes
+// itself dry and goes back to grazing. The sky follows the real time of day, and at night the sheep sleep.
+// Ground coordinates: x in pixels, z from 0 (far) to 1 (near); h is the height above the ground in pixels.
+const cv = document.querySelector('canvas'), g = cv.getContext('2d');
+let W = 0, H = 0, back, pond, G;
+const groundY = z => H * (.47 + .42 * z), unit = z => H * (.024 + .030 * z);
+const inPond = (x, z, k = 1) => ((x - pond.x) / pond.rx) ** 2 + ((z - pond.z) / pond.rz) ** 2 < k * k;
+const rnd = (a, b) => a + Math.random() * (b - a);
+let seed = 1; const srnd = (a, b) => { seed = (seed * 16807) % 2147483647; return a + seed / 2147483647 * (b - a); };
+const mix = (a, b, k) => `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * k)).join()})`, mixA = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k);
+let light = {}, splashes = 0;
+try { splashes = +localStorage.sheepSplashes || 0; } catch { }
+
+function paint() { // everything that stands still; repainted once a minute as the light changes
+  const k = devicePixelRatio * (window.wallpaper?.settings.quality || 1), s = skyAt(clock()), alt = s.sun.alt;
+  const day = smooth(-6, 8, alt), low = Math.exp(-(((alt + .5) / 7) ** 2)), night = smooth(-4, -12, alt);
+  light = { day, low, night };
+  back = document.createElement('canvas'); back.width = cv.width; back.height = cv.height;
+  const p = back.getContext('2d'); p.scale(k, k); seed = 12345;
+  const top = mixA(mixA([8, 14, 40], [66, 138, 214], day), [70, 72, 130], low * .6), bottom = mixA(mixA([30, 44, 84], [198, 226, 240], day), [255, 160, 100], low * .85);
+  let gr = p.createLinearGradient(0, 0, 0, H * .46); gr.addColorStop(0, mix(top, top, 0)); gr.addColorStop(1, mix(bottom, bottom, 0)); p.fillStyle = gr; p.fillRect(0, 0, W, H);
+  for (let i = 0; i < 170; i++) { const x = srnd(0, W), y = srnd(0, H * .4), r = srnd(.4, 1.5); p.fillStyle = `rgba(235,240,255,${night * srnd(.3, .95)})`; p.beginPath(); p.arc(x, y, r, 0, 7); p.fill(); }
+  const place = b => [W / 2 + b.az / 130 * W / 2, H * (.43 - .40 * Math.max(b.alt, -10) / 63)];
+  if (s.moon.alt > -2) {
+    const [x, y] = place(s.moon), r = H * .022, ph = s.phase * D, a = .35 + .65 * night;
+    p.save(); p.globalAlpha = a; p.translate(x, y); p.fillStyle = '#f6f1dd'; p.beginPath(); // lit half, then the terminator as an ellipse
+    const right = ph < Math.PI, c = Math.cos(ph); p.arc(0, 0, r, -Math.PI / 2, Math.PI / 2, !right);
+    p.ellipse(0, 0, Math.abs(c) * r, r, 0, Math.PI / 2, -Math.PI / 2, right ? c > 0 : c < 0); p.fill(); p.restore();
+  }
+  if (alt > -2) {
+    const [x, y] = place(s.sun), c = mixA([255, 244, 205], [255, 170, 95], low).map(Math.round).join(); gr = p.createRadialGradient(x, y, 0, x, y, H * .34);
+    gr.addColorStop(0, `rgba(${c},.75)`); gr.addColorStop(.12, `rgba(${c},.32)`); gr.addColorStop(1, `rgba(${c},0)`); p.fillStyle = gr; p.fillRect(0, 0, W, H * .6);
+    p.fillStyle = `rgb(${c})`; p.beginPath(); p.arc(x, y, H * .03, 0, 7); p.fill();
+  }
+  const lit = c => mix(mixA(c, [16, 26, 58], (1 - day) * .80), [235, 140, 90], low * .16);
+  const ridge = (y, amp, f, o, c) => { p.fillStyle = c; p.beginPath(); p.moveTo(0, H); for (let x = 0; x <= W + 8; x += 8) p.lineTo(x, H * (y - amp * (Math.sin(x / W * f + o) + .45 * Math.sin(x / W * f * 2.3 + o * 2)))); p.lineTo(W, H); p.fill(); };
+  ridge(.405, .035, 7, 1, lit([138, 172, 178])); ridge(.43, .026, 9, 3.4, lit([112, 158, 120]));
+  for (let i = 0; i < 46; i++) { const x = srnd(0, W), y = H * srnd(.438, .458), r = H * srnd(.010, .022); p.fillStyle = lit([62 + srnd(-10, 14), 112 + srnd(-12, 14), 60]); p.beginPath(); p.arc(x, y - r * .6, r, 0, 7); p.arc(x + r, y - r * .25, r * .8, 0, 7); p.arc(x - r, y - r * .25, r * .75, 0, 7); p.fill(); }
+  gr = p.createLinearGradient(0, H * .45, 0, H); gr.addColorStop(0, lit([134, 182, 88])); gr.addColorStop(1, lit([72, 128, 48])); p.fillStyle = gr; p.fillRect(0, H * .452, W, H);
+  for (let i = 0; i < 1500; i++) { const z = Math.sqrt(srnd(0, 1)) * 1.2, x = srnd(0, W), y = groundY(z), u = unit(z); p.strokeStyle = lit(srnd(0, 1) < .5 ? [98, 152, 62] : [156, 200, 100]); p.lineWidth = u * .045; p.beginPath(); for (const a of [-.16, 0, .16]) { p.moveTo(x, y); p.lineTo(x + a * u, y - u * srnd(.14, .30)); } p.stroke(); }
+  for (let i = 0; i < 150; i++) { const z = srnd(0, 1.15), x = srnd(0, W), u = unit(z); if (inPond(x, z, 1.12)) continue; p.fillStyle = lit([[255, 255, 255], [255, 216, 84], [238, 150, 190]][i % 3]); for (let a = 0; a < 5; a++) { p.beginPath(); p.arc(x + Math.cos(a * 1.26) * u * .055, groundY(z) - u * .2 + Math.sin(a * 1.26) * u * .055, u * .042, 0, 7); p.fill(); } p.fillStyle = lit([240, 170, 40]); p.beginPath(); p.arc(x, groundY(z) - u * .2, u * .035, 0, 7); p.fill(); }
+  // pond
+  const py = groundY(pond.z), ry = pond.rz * H * .42; p.fillStyle = lit([126, 108, 72]); p.beginPath(); p.ellipse(pond.x, py + 3, pond.rx * 1.035, ry * 1.09, 0, 0, 7); p.fill();
+  gr = p.createLinearGradient(0, py - ry, 0, py + ry); gr.addColorStop(0, mix(mixA(bottom, [60, 110, 140], .35), [0, 0, 0], .05)); gr.addColorStop(1, mix(mixA(top, [24, 76, 110], .5), [0, 0, 0], .12)); p.fillStyle = gr; p.beginPath(); p.ellipse(pond.x, py, pond.rx, ry, 0, 0, 7); p.fill();
+  for (let i = 0; i < 26; i++) { const a = srnd(3.3, 6.1), x = pond.x + Math.cos(a) * pond.rx * 1.01, y = py + Math.sin(a) * ry * 1.02, u = unit(pond.z - pond.rz * .7); for (let j = 0; j < 4; j++) { const q = srnd(-.3, .3) * u; p.strokeStyle = lit([84, 124, 52]); p.lineWidth = 2; const h = u * srnd(.5, 1.25); p.beginPath(); p.moveTo(x + q, y + 2); p.quadraticCurveTo(x + q, y - h * .6, x + q * 1.7, y - h); p.stroke(); if (!j) { p.strokeStyle = lit([112, 70, 38]); p.lineWidth = 5; p.lineCap = 'round'; p.beginPath(); p.moveTo(x + q * 1.6, y - h); p.lineTo(x + q * 1.7, y - h * 1.22); p.stroke(); p.lineCap = 'butt'; } } }
+  for (const [a, b] of [[-.55, .35], [.6, -.3], [.45, .45]]) { const x = pond.x + a * pond.rx, y = py + b * ry, u = unit(pond.z); p.fillStyle = lit([70, 136, 70]); p.beginPath(); p.ellipse(x, y, u * .42, u * .17, 0, .35, 6.1); p.lineTo(x, y); p.fill(); }
+  // sign
+  const sx = pond.x - pond.rx * 1.28, sz = pond.z - .02, u = unit(sz), y = groundY(sz); p.fillStyle = lit([108, 74, 44]); p.fillRect(sx - u * .09, y - u * 1.5, u * .18, u * 1.5); p.fillStyle = lit([176, 128, 78]); p.fillRect(sx - u * 1.1, y - u * 2.25, u * 2.2, u * 1.05); p.strokeStyle = lit([108, 74, 44]); p.lineWidth = u * .07; p.strokeRect(sx - u * 1.1, y - u * 2.25, u * 2.2, u * 1.05);
+  G = { sx, y, u, ink: lit([62, 38, 20]) };
+}
+function size() {
+  const k = devicePixelRatio * (window.wallpaper?.settings.quality || 1), w = innerWidth, h = innerHeight, cw = Math.round(w * k), ch = Math.round(h * k);
+  if (cv.width === cw && cv.height === ch && back) return;
+  for (const s of flock) { s.x *= w / (W || w); }
+  W = w; H = h; cv.width = cw; cv.height = ch; g.setTransform(k, 0, 0, k, 0, 0);
+  pond = { x: W * .66, z: .52, rx: W * .18, rz: .21 }; paint();
+}
+
+const flock = [], drops = [], rings = [];
+addEventListener('resize', size); addEventListener('wallpapersettings', size); size(); setInterval(paint, 60000);
+for (let i = 0; i < 9; i++) {
+  let x, z; do { x = rnd(W * .06, W * .94); z = (i + .5) / 9 * .92 + .03; } while (inPond(x, z, 1.3));
+  flock.push({ x, z, h: 0, vx: 0, vh: 0, vz: 0, rot: 0, spin: 0, dir: Math.random() < .5 ? -1 : 1, state: 'graze', t: rnd(0, 4), step: rnd(0, 9), wet: 0, black: i === 4, size: i % 4 === 3 ? .68 : rnd(.94, 1.1), tx: x, tz: z, blink: rnd(0, 5), puffs: Array.from({ length: 11 }, () => rnd(.88, 1.12)) });
+}
+const U = s => unit(s.z) * s.size;
+
+// ---- sound (only if the volume in the app is turned up) ----
+let audio;
+function noise(kind, s) {
+  const vol = window.wallpaper?.settings.volume || 0; if (!vol) return;
+  audio ||= new AudioContext(); const t = audio.currentTime, out = audio.createGain(); out.connect(audio.destination);
+  if (kind === 'baa') {
+    const o = audio.createOscillator(), f = audio.createBiquadFilter(), am = audio.createGain(), l = audio.createOscillator(), lg = audio.createGain(), len = rnd(.55, .9), b = (s.size < .8 ? 520 : s.black ? 270 : 350) * rnd(.94, 1.06);
+    o.type = 'sawtooth'; o.frequency.setValueAtTime(b * 1.06, t); o.frequency.linearRampToValueAtTime(b * .86, t + len); f.type = 'bandpass'; f.frequency.value = 1150; f.Q.value = 1.1; l.frequency.value = 11; lg.gain.value = .45; am.gain.value = .55;
+    l.connect(lg).connect(am.gain); o.connect(f).connect(am).connect(out); out.gain.setValueAtTime(0, t); out.gain.linearRampToValueAtTime(vol * .35, t + .05); out.gain.setValueAtTime(vol * .35, t + len * .7); out.gain.linearRampToValueAtTime(0, t + len); o.start(t); l.start(t); o.stop(t + len); l.stop(t + len);
+  } else {
+    const n = audio.sampleRate * .7, buf = audio.createBuffer(1, n, audio.sampleRate), d = buf.getChannelData(0); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n) ** 2.5;
+    const q = audio.createBufferSource(), f = audio.createBiquadFilter(); q.buffer = buf; f.type = 'lowpass'; f.frequency.setValueAtTime(2600, t); f.frequency.exponentialRampToValueAtTime(350, t + .6); q.connect(f).connect(out); out.gain.value = vol * .7; q.start(t);
+  }
+}
+
+// ---- behaviour ----
+let held = null, wasDown = false, trail = [];
+function wander(s) {
+  for (let i = 0; i < 12; i++) { s.tx = Math.min(W * .96, Math.max(W * .04, s.x + rnd(-W * .22, W * .22))); s.tz = Math.min(.95, Math.max(.02, s.z + rnd(-.3, .3))); if (!inPond(s.tx, s.tz, 1.25)) break; }
+  s.state = 'walk'; s.t = 14;
+}
+function splash(s) {
+  const u = U(s), y = groundY(s.z), power = Math.min(1.5, Math.abs(s.vh) / H * .8 + .45);
+  for (let i = 0; i < 70; i++) { const a = rnd(-1, 1); drops.push({ x: s.x + a * u * .8, y, vx: a * H * .30 * power + s.vx * .18, vy: -rnd(.25, 1) * H * .95 * power, r: rnd(.04, .13) * u, floor: y + rnd(-.1, .3) * u }); }
+  for (let i = 0; i < 4; i++) rings.push({ x: s.x, y, t: -i * .16, u });
+  splashes++; try { localStorage.sheepSplashes = splashes; } catch { }
+  noise('splash', s);
+}
+function hit(mx, my) { return [...flock].sort((a, b) => b.z - a.z).find(s => { const u = U(s), y = groundY(s.z) - s.h - u * .8; return ((mx - s.x) / (u * 1.45)) ** 2 + ((my - y) / (u * 1.15)) ** 2 < 1; }); }
+function control(dt, t) {
+  const mx = mouse.x * W, my = mouse.y * H, over = mouse.inside && !held ? hit(mx, my) : null;
+  grab(!!(held || over));
+  if (mouse.down && !wasDown && over) { held = over; held.state = 'held'; held.spin = 0; trail = []; noise('baa', held); }
+  if (held) {
+    trail.push([t, mx, my]); while (trail.length > 2 && t - trail[0][0] > 90) trail.shift();
+    const s = held, u = U(s), old = s.x;
+    s.x = mx; const y = my + u * .9; // it hangs by its wool
+    if (y > groundY(s.z)) s.z = Math.min(1, (y / H - .47) / .42);
+    s.h = Math.max(0, groundY(s.z) - y);
+    const swing = Math.max(-.9, Math.min(.9, dt ? (s.x - old) / dt / H * .45 : 0)); s.rot += (swing - s.rot) * Math.min(1, dt * 9);
+    if (!mouse.down) {
+      const a = trail[0], b = trail[trail.length - 1], q = Math.max((b[0] - a[0]) / 1000, .016), cap = v => Math.max(-2.4 * H, Math.min(2.4 * H, v)), gr = H * 2.3;
+      s.vx = cap((b[1] - a[1]) / q) * .8; s.vh = cap((a[2] - b[2]) / q) * .8; s.vz = 0; s.state = 'air'; s.spin = s.vx / H * 4.2; s.bounces = 0;
+      // If it is going to come down level with the pond, let it drift in depth so that it really hits the water.
+      const air = (s.vh + Math.sqrt(s.vh ** 2 + 2 * gr * s.h)) / gr, land = s.x + s.vx * air;
+      if (air > .12 && Math.abs(land - pond.x) < pond.rx * .93) s.vz = (pond.z - s.z) / air;
+      held = null;
+    }
+  }
+  wasDown = mouse.down;
+}
+function update(s, dt) {
+  const u = U(s); s.blink -= dt; if (s.blink < 0) s.blink = rnd(2, 6); s.t -= dt; if (s.state !== 'swim') s.wet = Math.max(0, s.wet - dt / 25);
+  const settle = () => { s.rot += (Math.round(s.rot / (2 * Math.PI)) * 2 * Math.PI - s.rot) * Math.min(1, dt * 7); };
+  if (s.state === 'air') {
+    s.vh -= H * 2.3 * dt; s.x += s.vx * dt; s.h += s.vh * dt; s.z = Math.min(1, Math.max(0, s.z + s.vz * dt)); s.rot += s.spin * dt;
+    if (s.x < u || s.x > W - u) { s.x = Math.min(W - u, Math.max(u, s.x)); s.vx *= -.6; s.spin *= -.6; }
+    if (s.h <= 0) {
+      s.h = 0;
+      if (inPond(s.x, s.z, .97)) { splash(s); s.state = 'swim'; s.t = 0; s.dip = 1; s.wet = 1; s.vz = 0; const a = Math.atan2((s.z - pond.z) / pond.rz, (s.x - pond.x) / pond.rx); s.out = a + rnd(-.4, .4); s.dir = Math.cos(s.out) < 0 ? -1 : 1; }
+      else if (s.vh < -H * .35 && s.bounces++ < 3) { s.vh *= -.38; s.vx *= .6; s.spin *= .5; s.vz *= .5; noise('baa', s); }
+      else { s.state = 'stun'; s.t = 1.3; s.vx *= .3; }
+    }
+  } else if (s.state === 'stun') { s.x = Math.min(W - u, Math.max(u, s.x + s.vx * dt)); s.vx *= Math.exp(-dt * 5); settle(); if (s.t < 0) wander(s); }
+  else if (s.state === 'swim') {
+    settle(); s.dip = Math.max(0, s.dip - dt * 1.1); s.step += dt * 9;
+    s.x += Math.cos(s.out) * u * .95 * dt; s.z += Math.sin(s.out) * .045 * dt;
+    if (Math.random() < dt * 2.2) rings.push({ x: s.x, y: groundY(s.z), t: 0, u: u * .6 });
+    if (!inPond(s.x, s.z, 1.05)) { s.state = 'shake'; s.t = 1.5; }
+  } else if (s.state === 'shake') {
+    settle(); if (s.t < 1.2 && Math.random() < dt * 55) drops.push({ x: s.x + rnd(-1, 1) * u, y: groundY(s.z) - u, vx: rnd(-1, 1) * H * .35, vy: -rnd(.1, .4) * H, r: u * rnd(.03, .07), floor: groundY(s.z) });
+    if (s.t < 0) { s.wet = .7; noise('baa', s); s.tx = s.x + Math.cos(s.out) * W * .06; s.tz = Math.min(.95, Math.max(.02, s.z + Math.sin(s.out) * .06)); s.state = 'walk'; s.t = 6; }
+  } else if (s.state === 'walk') {
+    settle(); const dx = s.tx - s.x, dz = (s.tz - s.z) * H * .42, d = Math.hypot(dx, dz);
+    if (d < u * .3 || s.t < 0) { s.state = light.night > .6 && Math.random() < .7 ? 'sleep' : 'graze'; s.t = s.state === 'sleep' ? rnd(40, 120) : rnd(4, 12); }
+    else {
+      const nx = s.x + dx / d * u * .8 * dt, nz = s.z + dz / d * u * .8 * dt / (H * .42);
+      if (inPond(nx, nz, 1.16) && !inPond(s.x, s.z, 1.16)) wander(s); else { s.x = nx; s.z = nz; s.step += dt * 7; if (Math.abs(dx) > u * .2) s.dir = Math.sign(dx); }
+    }
+    if (inPond(s.x, s.z, .96)) { s.state = 'swim'; s.dip = 0; s.wet = 1; s.out = Math.atan2((s.z - pond.z) / pond.rz, (s.x - pond.x) / pond.rx); }
+  } else if (s.state === 'held') s.step += dt * 13;
+  else { settle(); if (s.t < 0) wander(s); if (inPond(s.x, s.z, 1.02)) { s.state = 'swim'; s.dip = 0; s.wet = 1; s.out = Math.atan2((s.z - pond.z) / pond.rz, (s.x - pond.x) / pond.rx); } }
+}
+
+// ---- drawing ----
+function drawSheep(s, t) {
+  const u = U(s), y = groundY(s.z), swim = s.state === 'swim', up = s.state === 'held' || s.state === 'air', sleep = s.state === 'sleep', dark = 1 - light.day;
+  const tint = c => mix(mixA(c, [34, 46, 92], dark * .60), [255, 150, 95], light.low * .14);
+  if (!swim) { const k = 1 / (1 + s.h / u * .28); g.fillStyle = `rgba(14,32,18,${.30 * k})`; g.beginPath(); g.ellipse(s.x, y, u * 1.05 * k, u * .24 * k, 0, 0, 7); g.fill(); }
+  g.save();
+  if (swim) { g.beginPath(); g.rect(s.x - u * 3, y - u * 5, u * 6, u * 5); g.clip(); } // the water hides what is below it
+  g.translate(s.x, y - s.h + (swim ? u * (.42 + s.dip * 1.1 + .05 * Math.sin(t / 260 + s.step * .1)) : sleep ? u * .34 : 0));
+  g.translate(0, -u * .9); g.rotate(s.rot + (s.state === 'shake' ? Math.sin(t / 22) * .13 : 0)); g.scale(s.dir * u, u);
+  const wool = tint(mixA(s.black ? [62, 56, 60] : [250, 246, 234], s.black ? [34, 30, 34] : [196, 192, 182], s.wet)), shade = tint(mixA(s.black ? [44, 39, 43] : [218, 211, 200], s.black ? [24, 21, 25] : [160, 156, 148], s.wet)), skin = tint(s.black ? [28, 25, 27] : [58, 50, 50]);
+  // legs
+  if (!sleep) { g.strokeStyle = skin; g.lineWidth = .15; g.lineCap = 'round'; [[-.55, 0], [-.30, 3.1], [.32, 3.1], [.56, 0]].forEach(([x, o]) => { const a = up ? Math.sin(s.step + o + x) * .55 : s.state === 'walk' ? Math.sin(s.step + o) * .34 : 0; g.beginPath(); g.moveTo(x, .3); g.lineTo(x + Math.sin(a) * .58, .3 + Math.cos(a) * .57); g.stroke(); }); }
+  // wool: a ring of puffs with a shadow below; flatter when wet
+  const f = 1 - .13 * s.wet, blob = (c, dy, k) => { g.fillStyle = c; g.beginPath(); g.ellipse(0, dy, .80 * k * f, .54 * k * f, 0, 0, 7); g.fill(); s.puffs.forEach((p, i) => { const a = i / 11 * 6.283; g.beginPath(); g.arc(Math.cos(a) * .74 * f, Math.sin(a) * .46 * f + dy, .28 * p * k * f, 0, 7); g.fill(); }); };
+  g.fillStyle = wool; g.beginPath(); g.arc(-.98 * f, -.10, .17, 0, 7); g.fill();
+  blob(shade, .06, 1); blob(wool, -.05, .95);
+  g.strokeStyle = shade; g.lineWidth = .045; for (const [x, y2] of [[-.38, -.12], [.05, -.26], [-.06, .14], [.34, .06]]) { g.beginPath(); g.arc(x, y2, .13, .3, 2.7); g.stroke(); }
+  // head
+  const eat = s.state === 'graze' && Math.sin(s.t * .9 + s.puffs[0] * 40) > -.35; s.neck = (s.neck ?? 0) + ((eat ? 1 : sleep ? .55 : 0) - (s.neck ?? 0)) * .06;
+  g.translate(.90, -.30 + s.neck * .62); g.rotate(s.neck * .65 + (eat ? Math.sin(t / 130) * .05 : 0));
+  g.fillStyle = skin; g.beginPath(); g.ellipse(.10, .05, .33, .25, .42, 0, 7); g.fill();
+  g.save(); g.translate(-.14, -.06); g.rotate(up ? -.5 : .35 + Math.sin(t / 900 + s.puffs[1] * 30) * .08); g.beginPath(); g.ellipse(-.12, .02, .20, .085, 0, 0, 7); g.fill(); g.restore();
+  g.fillStyle = wool; for (const [x, y2, r] of [[-.10, -.20, .15], [.05, -.24, .13], [-.20, -.08, .12]]) { g.beginPath(); g.arc(x, y2, r * f, 0, 7); g.fill(); }
+  if (sleep || s.blink < .13) { g.strokeStyle = '#e8e2d8'; g.lineWidth = .03; g.beginPath(); g.moveTo(.08, -.01); g.lineTo(.20, .01); g.stroke(); }
+  else { const r = up ? .095 : .068; g.fillStyle = '#fff'; g.beginPath(); g.arc(.14, -.02, r, 0, 7); g.fill(); g.fillStyle = '#16110f'; g.beginPath(); g.arc(.14 + r * .3, -.02, r * .55, 0, 7); g.fill(); }
+  if (up) { g.fillStyle = '#b4505a'; g.beginPath(); g.ellipse(.29, .20, .06, .075, .4, 0, 7); g.fill(); }
+  g.restore();
+  if (swim) { g.strokeStyle = `rgba(235,247,255,${.5 - .3 * dark})`; g.lineWidth = u * .05; g.beginPath(); g.ellipse(s.x, y, u * 1.12, u * .17, 0, 0, 7); g.stroke(); }
+  if (sleep) { g.fillStyle = 'rgba(225,232,255,.7)'; for (let i = 0; i < 3; i++) { const k = (t / 3200 + i / 3 + s.puffs[2]) % 1; g.globalAlpha = Math.sin(k * 3.14) * .8; g.font = `italic ${u * (.28 + k * .34)}px Georgia`; g.fillText('z', s.x + s.dir * u * (1.1 + k * .5), y - u * (1 + k * 1.3)); } g.globalAlpha = 1; }
+  if (s.state === 'stun') { g.fillStyle = '#ffe27a'; for (let i = 0; i < 3; i++) { const a = t / 190 + i * 2.1; g.beginPath(); g.arc(s.x + s.dir * u * .95 + Math.cos(a) * u * .42, y - u * 1.75 + Math.sin(a) * u * .12, u * .07, 0, 7); g.fill(); } }
+}
+let prev = 0;
+requestAnimationFrame(function frame(t) {
+  requestAnimationFrame(frame);
+  const dt = prev ? Math.min(t - prev, 50) / 1000 : 0; prev = t;
+  control(dt, t); for (const s of flock) update(s, dt);
+  for (let i = drops.length; i--;) { const d = drops[i]; d.vy += H * 2.3 * dt; d.x += d.vx * dt; d.y += d.vy * dt; if (d.vy > 0 && d.y > d.floor) drops.splice(i, 1); }
+  for (let i = rings.length; i--;) if ((rings[i].t += dt) > 1.8) rings.splice(i, 1);
+
+  g.drawImage(back, 0, 0, W, H);
+  const cl = light.day; for (let i = 0; i < 4; i++) { const x = ((i * .31 + t / 1e6 * (3 + i)) % 1.3 - .15) * W, y = H * (.09 + .065 * ((i * 7) % 4)), r = H * (.026 + .007 * (i % 3)); g.fillStyle = mix(mixA([40, 50, 88], [255, 255, 255], cl), [255, 170, 130], light.low * .6); g.globalAlpha = .28 + .5 * cl; g.beginPath(); for (const [a, b, c] of [[0, 0, 1], [1.2, .15, .8], [-1.2, .2, .75], [.5, -.5, .8], [2, .35, .5], [-2, .38, .45]]) { g.moveTo(x + a * r + c * r, y + b * r); g.arc(x + a * r, y + b * r, c * r, 0, 7); } g.fill(); g.globalAlpha = 1; }
+  // water: slow glints and the rings from splashes
+  const py = groundY(pond.z), ry = pond.rz * H * .42; g.save(); g.beginPath(); g.ellipse(pond.x, py, pond.rx, ry, 0, 0, 7); g.clip();
+  g.lineWidth = 1.6; for (let i = 0; i < 15; i++) { const a = i * 2.4, r = ((i * .37) % 1) * .9, x = pond.x + Math.cos(a) * r * pond.rx, y = py + Math.sin(a) * r * ry, w = W * .016 * (1 + .5 * Math.sin(t / 900 + i * 2)); g.strokeStyle = `rgba(255,255,255,${(.10 + .16 * cl) * (.6 + .4 * Math.sin(t / 700 + i))})`; g.beginPath(); g.moveTo(x - w, y); g.lineTo(x + w, y); g.stroke(); }
+  for (const r of rings) if (r.t > 0) { g.strokeStyle = `rgba(240,250,255,${.6 * (1 - r.t / 1.8)})`; g.lineWidth = 2.4; g.beginPath(); g.ellipse(r.x, r.y, r.u * (.6 + r.t * 3.4), r.u * (.18 + r.t * .95), 0, 0, 7); g.stroke(); }
+  g.restore();
+  g.fillStyle = G.ink; g.textAlign = 'center'; g.font = `600 ${G.u * .34}px "Segoe UI",sans-serif`; g.fillText('SPLASHES', G.sx, G.y - G.u * 1.85); g.font = `700 ${G.u * .50}px "Segoe UI",sans-serif`; g.fillText(splashes, G.sx, G.y - G.u * 1.34);
+  for (const s of [...flock].sort((a, b) => (a === held) - (b === held) || a.z - b.z)) drawSheep(s, t);
+  g.fillStyle = `rgba(${mixA([120, 150, 200], [222, 242, 255], cl).map(Math.round)},.85)`; for (const d of drops) { g.beginPath(); g.arc(d.x, d.y, d.r, 0, 7); g.fill(); }
+});
+</script></body>

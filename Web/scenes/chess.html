@@ -1,0 +1,195 @@
+<!DOCTYPE html><meta charset="utf-8"><body><script src="../common.js"></script><script src="../shader.js"></script><script>
+// A 198X computer in a dark room, replaying famous games. Click the screen for the next game.
+const GAMES = [
+  ['THE OPERA GAME', 'MORPHY', 'DUKE & COUNT', 'PARIS 1858', '1-0', 'e4 e5 Nf3 d6 d4 Bg4 dxe5 Bxf3 Qxf3 dxe5 Bc4 Nf6 Qb3 Qe7 Nc3 c6 Bg5 b5 Nxb5 cxb5 Bxb5+ Nbd7 O-O-O Rd8 Rxd7 Rxd7 Rd1 Qe6 Bxd7+ Nxd7 Qb8+ Nxb8 Rd8#'],
+  ['THE IMMORTAL GAME', 'ANDERSSEN', 'KIESERITZKY', 'LONDON 1851', '1-0', 'e4 e5 f4 exf4 Bc4 Qh4+ Kf1 b5 Bxb5 Nf6 Nf3 Qh6 d3 Nh5 Nh4 Qg5 Nf5 c6 g4 Nf6 Rg1 cxb5 h4 Qg6 h5 Qg5 Qf3 Ng8 Bxf4 Qf6 Nc3 Bc5 Nd5 Qxb2 Bd6 Bxg1 e5 Qxa1+ Ke2 Na6 Nxg7+ Kd8 Qf6+ Nxf6 Be7#'],
+  ['THE EVERGREEN', 'ANDERSSEN', 'DUFRESNE', 'BERLIN 1852', '1-0', 'e4 e5 Nf3 Nc6 Bc4 Bc5 b4 Bxb4 c3 Ba5 d4 exd4 O-O d3 Qb3 Qf6 e5 Qg6 Re1 Nge7 Ba3 b5 Qxb5 Rb8 Qa4 Bb6 Nbd2 Bb7 Ne4 Qf5 Bxd3 Qh5 Nf6+ gxf6 exf6 Rg8 Rad1 Qxf3 Rxe7+ Nxe7 Qxd7+ Kxd7 Bf5+ Ke8 Bd7+ Kf8 Bxe7#'],
+  ['GAME OF THE CENTURY', 'D. BYRNE', 'FISCHER', 'NEW YORK 1956', '0-1', 'Nf3 Nf6 c4 g6 Nc3 Bg7 d4 O-O Bf4 d5 Qb3 dxc4 Qxc4 c6 e4 Nbd7 Rd1 Nb6 Qc5 Bg4 Bg5 Na4 Qa3 Nxc3 bxc3 Nxe4 Bxe7 Qb6 Bc4 Nxc3 Bc5 Rfe8+ Kf1 Be6 Bxb6 Bxc4+ Kg1 Ne2+ Kf1 Nxd4+ Kg1 Ne2+ Kf1 Nc3+ Kg1 axb6 Qb4 Ra4 Qxb6 Nxd1 h3 Rxa2 Kh2 Nxf2 Re1 Rxe1 Qd8+ Bf8 Nxe1 Bd5 Nf3 Ne4 Qb8 b5 h4 h5 Ne5 Kg7 Kg1 Bc5+ Kf1 Ng3+ Ke1 Bb4+ Kd1 Bb3+ Kc1 Ne2+ Kb1 Nc3+ Kc1 Rc2#'],
+  ["KASPAROV'S IMMORTAL", 'KASPAROV', 'TOPALOV', 'WIJK AAN ZEE 1999', '1-0', 'e4 d6 d4 Nf6 Nc3 g6 Be3 Bg7 Qd2 c6 f3 b5 Nge2 Nbd7 Bh6 Bxh6 Qxh6 Bb7 a3 e5 O-O-O Qe7 Kb1 a6 Nc1 O-O-O Nb3 exd4 Rxd4 c5 Rd1 Nb6 g3 Kb8 Na5 Ba8 Bh3 d5 Qf4+ Ka7 Rhe1 d4 Nd5 Nbxd5 exd5 Qd6 Rxd4 cxd4 Re7+ Kb6 Qxd4+ Kxa5 b4+ Ka4 Qc3 Qxd5 Ra7 Bb7 Rxb7 Qc4 Qxf6 Kxa3 Qxa6+ Kxb4 c3+ Kxc3 Qa1+ Kd2 Qb2+ Kd1 Bf1 Rd2 Rd7 Rxd7 Bxc4 bxc4 Qxh8 Rd3 Qa8 c3 Qa4+ Ke1 f4 f5 Kc1 Rd2 Qa7'],
+  ['MAN VS MACHINE', 'DEEP BLUE', 'KASPAROV', 'NEW YORK 1997', '1-0', 'e4 c6 d4 d5 Nc3 dxe4 Nxe4 Nd7 Ng5 Ngf6 Bd3 e6 N1f3 h6 Nxe6 Qe7 O-O fxe6 Bg6+ Kd8 Bf4 b5 a4 Bb7 Re1 Nd5 Bg3 Kc8 axb5 cxb5 Qd3 Bc6 Bf5 exf5 Rxe7 Bxe7 c4']
+].map(g => ({ title: g[0], white: g[1], black: g[2], where: g[3], result: g[4], moves: g[5].split(' ') }));
+
+// ---- just enough chess to follow a score sheet. Squares are 0 = a8 … 63 = h1; upper case is white. ----
+const START = 'rnbqkbnrpppppppp' + '.'.repeat(32) + 'PPPPPPPPRNBQKBNR';
+const isWhite = p => p >= 'A' && p <= 'Z';
+function reaches(b, from, to, ep) {
+  const p = b[from], up = p.toUpperCase(), dx = (to & 7) - (from & 7), dy = (to >> 3) - (from >> 3), ax = Math.abs(dx), ay = Math.abs(dy);
+  if (up === 'N') return ax * ay === 2;
+  if (up === 'K') return Math.max(ax, ay) === 1;
+  if (up === 'P') {
+    const f = isWhite(p) ? -1 : 1;
+    if (dx === 0) return b[to] === '.' && (dy === f || (dy === 2 * f && b[from + 8 * f] === '.' && (from >> 3) === (f < 0 ? 6 : 1)));
+    return ax === 1 && dy === f && (b[to] !== '.' || to === ep);
+  }
+  if (!(ax === ay && up !== 'R') && !((dx === 0 || dy === 0) && up !== 'B')) return false;
+  const step = Math.sign(dx) + 8 * Math.sign(dy);
+  for (let s = from + step; s !== to; s += step) if (b[s] !== '.') return false;
+  return true;
+}
+function inCheck(b, white) {
+  const k = b.indexOf(white ? 'K' : 'k');
+  return b.some((p, i) => p !== '.' && isWhite(p) !== white && reaches(b, i, k, -1));
+}
+function play(b, san, white, ep) { // returns the moves as [from, to] pairs and the new position
+  san = san.replace(/[+#]/g, '');
+  const n = [...b], row = white ? 56 : 0;
+  if (san[0] === 'O') {
+    const long = san === 'O-O-O', pairs = [[row + 4, row + (long ? 2 : 6)], [row + (long ? 0 : 7), row + (long ? 3 : 5)]];
+    for (const [f, t] of pairs) { n[t] = b[f]; n[f] = '.'; }
+    return { b: n, pairs, ep: -1, taken: false };
+  }
+  const m = /^([KQRBN])?([a-h])?([1-8])?(x)?([a-h])([1-8])(?:=([QRBN]))?$/.exec(san);
+  const to = m[5].charCodeAt(0) - 97 + (8 - m[6]) * 8, want = white ? m[1] || 'P' : (m[1] || 'P').toLowerCase();
+  const found = b.flatMap((p, f) => {
+    if (p !== want || (m[2] && (f & 7) !== m[2].charCodeAt(0) - 97) || (m[3] && 8 - (f >> 3) !== +m[3]) || !reaches(b, f, to, ep)) return [];
+    const c = [...b]; c[to] = p; c[f] = '.'; if (want.toUpperCase() === 'P' && to === ep) c[to + (white ? 8 : -8)] = '.';
+    if (m[7]) c[to] = white ? m[7] : m[7].toLowerCase();
+    return inCheck(c, white) ? [] : [{ c, f }];
+  });
+  if (found.length !== 1) throw Error(`${san}: ${found.length} candidates`);
+  const { c, f } = found[0];
+  return { b: c, pairs: [[f, to]], ep: want.toUpperCase() === 'P' && Math.abs(to - f) === 16 ? (to + f) / 2 : -1, taken: !!m[4] };
+}
+
+// ---- what the old computer shows ----
+const cv = document.createElement('canvas'); cv.width = 1280; cv.height = 960;
+const g = cv.getContext('2d'); g.scale(2, 2);
+const GLYPH = { K: '♚', Q: '♛', R: '♜', B: '♝', N: '♞', P: '♟' };
+let gi = -1, game, pos, ep, ply, log, anim, wait, mood, end, lastPair, blink = 0, key = '';
+function next() {
+  gi = (gi + 1) % GAMES.length; game = GAMES[gi]; pos = [...START]; ep = -1; ply = 0; log = []; anim = null; wait = 2.2; mood = 'hi'; end = false; lastPair = null;
+}
+next();
+gi = 0;
+const CAT = { hi: ['o.o', 'SHALL WE PLAY?'], think: ['o.o', 'HMM...'], take: ['O.O', 'CHOMP!'], check: ['>.<', 'CHECK!'], end: ['^.^', 'GOOD GAME!'] };
+const GREEN = '#59ff8c', MID = '#23a552', DIM = '#0f5128';
+function draw(t) {
+  const asleep = blink < .14, caret = Math.floor(t * 1.8) % 2;
+  const k = [gi, ply, anim ? Math.round(anim.t * 12) : '-', mood, asleep, caret, end].join();
+  if (k === key) return; key = k; cv.dirty = true;
+  g.fillStyle = '#020d06'; g.fillRect(0, 0, 640, 480);
+  const S = 49, X = 24, Y = 44;
+  const text = (s, x, y, c = GREEN, size = 15, align = 'left') => { g.fillStyle = c; g.font = `bold ${size}px Consolas,monospace`; g.textAlign = align; g.fillText(s, x, y); };
+  text(game.title, X, 29, GREEN, 19); text(`GAME ${gi + 1}/${GAMES.length}`, 616, 29, MID, 14, 'right');
+  for (let i = 0; i < 64; i++) {
+    const x = X + (i & 7) * S, y = Y + (i >> 3) * S, mark = lastPair && lastPair.includes(i);
+    g.fillStyle = ((i + (i >> 3)) & 1) ? '#07301a' : '#14602f'; g.fillRect(x, y, S, S);
+    if (mark) { g.strokeStyle = GREEN; g.lineWidth = 2; g.strokeRect(x + 2, y + 2, S - 4, S - 4); }
+  }
+  g.strokeStyle = MID; g.lineWidth = 2; g.strokeRect(X - 2, Y - 2, S * 8 + 4, S * 8 + 4);
+  for (let i = 0; i < 8; i++) { text('abcdefgh'[i], X + S * (i + .5), Y + S * 8 + 18, MID, 13, 'center'); text(8 - i, X - 8, Y + S * (i + .5) + 5, MID, 13, 'center'); }
+  const piece = (p, x, y) => {
+    g.font = '42px "Segoe UI Symbol"'; g.textAlign = 'center'; g.lineJoin = 'round';
+    const s = GLYPH[p.toUpperCase()] + '\uFE0E', w = isWhite(p);
+    g.lineWidth = 4; g.strokeStyle = w ? '#02200d' : GREEN; g.strokeText(s, x, y + 15);
+    g.fillStyle = w ? '#d6ffe2' : '#03190b'; g.fillText(s, x, y + 15);
+  };
+  const centre = i => [X + ((i & 7) + .5) * S, Y + ((i >> 3) + .5) * S];
+  pos.forEach((p, i) => { if (p !== '.' && !(anim && anim.pairs.some(q => q[0] === i))) piece(p, ...centre(i)); });
+  if (anim) for (const [f, to] of anim.pairs) {
+    const a = centre(f), b = centre(to), e = smooth(0, 1, anim.t); piece(pos[f], a[0] + (b[0] - a[0]) * e, a[1] + (b[1] - a[1]) * e);
+  }
+  const R = 438;
+  text('WHITE', R, 60, MID, 12); text(game.white, R, 77); text('BLACK', R, 99, MID, 12); text(game.black, R, 116); text(game.where, R, 138, MID, 13);
+  g.fillStyle = DIM; g.fillRect(R, 150, 178, 2);
+  const rows = []; for (let i = 0; i < log.length; i += 2) rows.push([i / 2 + 1, log[i], log[i + 1] || '']);
+  rows.slice(-9).forEach(([n, w, b], i, a) => {
+    const c = i === a.length - 1 ? GREEN : MID, y = 172 + i * 18;
+    text(String(n).padStart(2) + '.', R, y, c, 14); text(w, R + 34, y, c, 14); text(b, R + 108, y, c, 14);
+  });
+  if (end) text(`RESULT ${game.result}`, R, 344, GREEN, 15);
+  const [eyes, say] = CAT[mood];
+  g.strokeStyle = MID; g.lineWidth = 1.5; g.strokeRect(R, 360, 178, 24); text(say, R + 9, 377, GREEN, 14);
+  [' /\\_/\\ ', `( ${asleep ? '-.-' : eyes} )`, ' > ^ < '].forEach((l, i) => text(l, R + 89, 408 + i * 18, GREEN, 18, 'center'));
+  text('READY' + (caret ? '█' : ''), X, 474, MID, 13);
+}
+let pressed = false;
+runShader(`
+uniform sampler2D uTex; uniform float uOn;
+float rbox(vec2 p,vec2 b,float r){ vec2 q=abs(p)-b+r; return length(max(q,0.))+min(max(q.x,q.y),0.)-r; }
+const vec2 C=vec2(.0,.13), S=vec2(.80,.60);
+vec3 tube(vec2 p){ // p is -1..1 over the glass
+  vec2 q=p*(1.+.035*p.yx*p.yx); if(max(abs(q.x),abs(q.y))>1.) return vec3(.004,.012,.007);
+  vec2 t=q*.5+.5; t.x+=(noise(vec2(t.y*90.,iTime*14.))-.5)*.0007;
+  vec3 c=texture(uTex,t).rgb; vec3 bl=textureLod(uTex,t,2.5).rgb*.45+textureLod(uTex,t,4.5).rgb*.40; c=c*1.05+bl;
+  float lines=iRes.y*S.y/480.; c*=1.-.30*smoothstep(1.2,2.,lines)*(.5-.5*cos(q.y*PI*480.));
+  c*=1.+.05*smoothstep(.92,1.,sin(q.y*1.6+iTime*.7)); c*=1.-.35*pow(length(p)*.72,4.);
+  return c*(.975+.025*sin(iTime*71.))*uOn+vec3(.003,.012,.006);
+}
+vec3 scene(vec2 uv){
+  uv-=iMouse*vec2(.010,.006); float px=2./iRes.y; vec2 p=uv-C;
+  vec3 avg=textureLod(uTex,vec2(.5),9.).rgb*uOn; vec3 gl=vec3(.20,1.,.45)*max(avg.g,.05)*2.6;
+  float body=rbox(p-vec2(0.,-.035),vec2(.965,.775),.09), deskY=-.655;
+  // wall, with the glow of the screen and faint moonlight through blinds
+  vec3 c=vec3(.014,.015,.028)*(1.1-.3*length(uv*.5)); c+=gl*.20*exp(-max(body,0.)*2.6)*(.85+.15*noise(uv*60.));
+  vec2 w=uv-vec2(-1.42,.46); w.x+=w.y*.12; float bl=smoothstep(.05,-.05,rbox(w,vec2(.20,.34),.01))*smoothstep(.15,.35,abs(fract(w.y*15.)-.5)*2.);
+  c+=vec3(.050,.070,.130)*bl;
+  // poster with a knight's-move pattern
+  vec2 po=uv-vec2(1.44,.44); float pf=rbox(po,vec2(.20,.28),.008); if(pf<px){ vec2 k=floor((po+vec2(.20,.28))*10.); float q=mod(k.x+k.y,2.);
+    vec3 pc=mix(vec3(.030,.020,.040),vec3(.070,.045,.050),q)+gl*.05; pc=mix(vec3(.02),pc,smoothstep(0.,-.02,pf)); c=mix(c,pc,smoothstep(px,-px,pf)); }
+  if(uv.y<deskY){ // desk with a blurred reflection
+    float d=deskY-uv.y; vec3 wd=vec3(.050,.030,.022)*(.7+.6*fbm(vec2(uv.x*2.5,uv.y*34.)));
+    vec2 rt=vec2(p.x/S.x*.5+.5,(deskY+d*1.5-C.y+.18)/S.y*.5+.5);
+    vec3 rf=textureLod(uTex,rt,5.2).rgb*uOn*smoothstep(1.15,.7,abs(p.x));
+    c=wd*(.25+gl*2.4*exp(-d*2.2)*exp(-p.x*p.x*.75))+rf*.085*exp(-d*3.); c*=.55+.45*smoothstep(0.,.05,d);
+  }
+  // mug on the right, with steam
+  vec2 mu=uv-vec2(1.20,-.60); float mg=min(rbox(mu,vec2(.066,.085),.018),abs(length(mu-vec2(.075,.0))-.040)-.011);
+  c=mix(c,vec3(.050,.034,.034)+gl*.40*smoothstep(.07,-.08,mu.x)*smoothstep(.08,.02,abs(mu.x+.045)),smoothstep(px,-px,mg));
+  float sy=mu.y-.10; if(sy>0.&&sy<.5){ float sx=mu.x+sin(sy*13.-iTime*.8)*.02*(1.+sy*3.); c+=(vec3(.030)+gl*.07)*exp(-sx*sx/(.0006+sy*.004))*(1.-sy*2.)*noise(vec2(mu.x*16.,sy*11.-iTime*.5)); }
+  // the computer
+  if(body<px){
+    vec3 cs=vec3(.175,.160,.130)*(.30+.22*smoothstep(-.8,.8,p.y)); float gd=rbox(p,S+.012,.07);
+    cs+=gl*vec3(.75,.85,.70)*.34*exp(-max(gd,0.)*15.); cs*=.94+.10*noise(uv*240.); cs+=.030*smoothstep(.014,.0,abs(body+.012))*smoothstep(-.2,.8,p.y);
+    cs=mix(cs,vec3(.012,.014,.013)+gl*.15*smoothstep(.0,.04,.045-gd),smoothstep(.045+px,.045-px,gd));
+    vec2 fl=p-vec2(0.,-.745);
+    float sl=rbox(fl-vec2(.48,.0),vec2(.23,.011),.004); cs=mix(cs,vec3(.008),smoothstep(px,-px,sl));
+    float kn=length(fl-vec2(-.80,0.))-.024; cs=mix(cs,vec3(.055,.050,.042)+gl*.07,smoothstep(px,-px,kn));
+    float led=length(fl-vec2(.80,0.)); cs+=vec3(1.,.14,.07)*(smoothstep(.010+px,.010-px,led)+.10*exp(-led*42.));
+    c=mix(c,cs,smoothstep(px,-px,body));
+    float gs=rbox(p,S,.06); if(gs<px){ vec3 t=tube(p/S); t+=vec3(.05,.07,.09)*.20*smoothstep(.5,.0,abs(p.x*.75+p.y-.62))*smoothstep(-.1,.6,p.y); c=mix(c,t,smoothstep(px,-px,gs)); }
+  }
+  // keyboard
+  vec2 kb=uv-vec2(0.,-.865); kb.x*=1.+kb.y*.55; float kf=rbox(kb,vec2(.66,.112),.022);
+  if(kf<px){ vec3 k=vec3(.085,.078,.064)*.45+gl*.05; vec2 q=kb+vec2(.625,.092); float row=floor(q.y/.046); q.x+=row*.013; vec2 id=vec2(floor(q.x/.0505),row);
+    if(q.y>0.&&row<4.&&q.x>0.&&q.x<1.263){ vec2 f=vec2(mod(q.x,.0505)-.02525,mod(q.y,.046)-.023); float b=rbox(f,vec2(.0205,.0180),.005); bool sp=row<1.&&q.x>.30&&q.x<.91; if(sp) b=rbox(vec2(q.x-.605,f.y),vec2(.29,.018),.005);
+      k=mix(k*.35,vec3(.150,.140,.118)*.42+gl*(.17+.11*smoothstep(-.02,.02,f.y))*exp(-kb.x*kb.x*1.4),smoothstep(px,-px,b)); }
+    c=mix(c,k,smoothstep(px,-px,kf)); }
+  c*=1.-.16*dot(uv*.6,uv*.6);
+  return pow(1.-exp(-c*1.5),vec3(.80));
+}`, { canvas: cv, frame(set, t, dt, asp) {
+  const x = (mouse.x * 2 - 1) * asp, y = 1 - mouse.y * 2, over = mouse.inside && Math.abs(x) < .8 && Math.abs(y - .13) < .6;
+  grab(over);
+  if (over && mouse.down && !pressed) next();
+  pressed = mouse.down;
+  blink = blink <= 0 ? 2.5 + Math.random() * 4 : blink - dt;
+  if (anim) {
+    anim.t += dt * 2.4;
+    if (anim.t >= 1) {
+      pos = anim.b; ep = anim.ep; lastPair = anim.pairs[0]; log.push(anim.san); ply++;
+      mood = anim.san.includes('#') ? 'end' : anim.san.includes('+') ? 'check' : anim.taken ? 'take' : 'think';
+      anim = null; wait = 1.5 + Math.random() * 1.2;
+      if (ply === game.moves.length) { end = true; mood = 'end'; wait = 12; }
+    }
+  } else if ((wait -= dt) <= 0) {
+    if (end) next(); else anim = { ...play(pos, game.moves[ply], ply % 2 === 0, ep), san: game.moves[ply], t: 0 };
+  }
+  draw(t);
+  set('uOn', 1);
+} });
+// Developer check: replays every game and reports moves that make no sense.
+function checkGames() {
+  return GAMES.map(G => {
+    let b = [...START], e = -1, i = 0;
+    try {
+      for (; i < G.moves.length; i++) {
+        const w = i % 2 === 0, r = play(b, G.moves[i], w, e), check = inCheck(r.b, !w);
+        if (check !== /[+#]/.test(G.moves[i])) return `${G.title}: move ${i + 1} ${G.moves[i]} check mark wrong`;
+        if ((b.filter(p => p !== '.').length !== r.b.filter(p => p !== '.').length) !== r.taken) return `${G.title}: move ${i + 1} capture wrong`;
+        b = r.b; e = r.ep;
+      }
+    } catch (x) { return `${G.title}: move ${i + 1}: ${x.message}`; }
+    return `${G.title}: ok, ${i} moves`;
+  });
+}
+</script></body>

@@ -1,0 +1,57 @@
+<!DOCTYPE html><meta charset="utf-8"><body><script src="../sketch.js"></script><script>
+// A snowy pixel-art village at Christmas, with a steam train and a big tree.
+let seed = 11; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647, pick = a => a[Math.floor(rnd() * a.length)];
+const H = 216, BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5], SKY = ['#0b1030', '#111a45', '#1a2759', '#27386e', '#3a4d84', '#546599', '#7480ab'];
+let W = 0, back, wins, lights, chimneys, flakes, smoke = [], train = -400, hold = 2, TX = 0;
+const hill = (x, a, b, c, d) => a + b * Math.sin(x * c + d) + b * .5 * Math.sin(x * c * 2.3 + d * 2);
+function pine(c, x, y, h, dark, snow) { for (let i = 0; i < h; i++) { const k = i / h, w = Math.max(1, Math.round(((k * 4 % 1) * .45 + k * .75) * h * .42)); c.fillStyle = dark; c.fillRect(x - w, y - h + i, w * 2, 1); if ((k * 4 % 1) < .35) { c.fillStyle = snow; c.fillRect(x - w, y - h + i, Math.max(1, Math.round(w * .9)), 1); } } c.fillStyle = '#2a1a18'; c.fillRect(x - 1, y, 2, 3); }
+function house(c, x, y, w, h, wall, roof) {
+  c.fillStyle = wall; c.fillRect(x, y - h, w, h); c.fillStyle = 'rgba(0,0,0,.25)'; c.fillRect(x + w - 3, y - h, 3, h); const rh = Math.round(w * .42);
+  c.fillStyle = roof; c.fillRect(x + w - 11, y - h - rh + 2, 5, 12); c.fillStyle = '#eef3ff'; c.fillRect(x + w - 12, y - h - rh, 7, 2); chimneys.push([x + w - 9, y - h - rh - 1]);
+  for (let i = 0; i <= rh; i++) { const q = Math.round((i / rh) * (w / 2 + 4)); c.fillStyle = i > rh - 2 ? '#b9c8ea' : '#e9f0ff'; c.fillRect(x + (w >> 1) - q, y - h - rh + i, q * 2, 1); }
+  c.fillStyle = '#c3d1ef'; for (let i = 0; i < w + 6; i += 5) c.fillRect(x - 3 + i, y - h + 1, 1, 2 + (i * 7 % 4));
+  c.fillStyle = '#4a2618'; c.fillRect(x + (w >> 1) - 3, y - 12, 7, 12); c.fillStyle = '#2f8a4a'; c.fillRect(x + (w >> 1) - 1, y - 9, 3, 3); c.fillStyle = '#e04848'; c.fillRect(x + (w >> 1), y - 7, 1, 1);
+  for (const wx of [x + 5, x + w - 12]) { wins.push([wx, y - h + 8]); if (h > 32) wins.push([wx, y - 13]); }
+  for (let i = 0; i < w; i += 4) lights.push([x + i, y - h + 3 + (i % 8 ? 1 : 0), (i / 4) % 4]);
+}
+function build(w) {
+  W = w; seed = 11; wins = []; lights = []; chimneys = []; TX = Math.floor(w * .60);
+  back = sheet(w, H, c => {
+    for (let y = 0; y < H; y++) for (let x = 0; x < w; x++) { c.fillStyle = SKY[Math.min(6, Math.floor(Math.pow(y / 150, 1.3) * 6 + BAYER[(y & 3) * 4 + (x & 3)] / 16))]; c.fillRect(x, y, 1, 1); }
+    for (let i = 0; i < 110; i++) { c.fillStyle = pick(['#c8d4ff', '#7f8dc4', '#ffffff']); c.fillRect(Math.floor(rnd() * w), Math.floor(rnd() * 90), 1, 1); }
+    const mx = Math.floor(w * .18), my = 38; for (let y = -13; y < 14; y++) for (let x = -13; x < 14; x++) if (Math.hypot(x, y) < 12.5 && Math.hypot(x - 5, y + 3) > 11) { c.fillStyle = '#fdf3d0'; c.fillRect(mx + x, my + y, 1, 1); }
+    for (const [a, b, f, d, col, lit] of [[112, 15, .017, 1, '#5b6ba3', '#8c9acb'], [132, 9, .024, 4, '#7d8cc0', '#aab7df']]) for (let x = 0; x < w; x++) { const y = Math.round(hill(x, a, b, f, d)); c.fillStyle = col; c.fillRect(x, y, 1, H); c.fillStyle = lit; c.fillRect(x, y, 1, 2); }
+    for (let i = 0; i < w / 9; i++) { const x = Math.floor(rnd() * w), y = Math.round(hill(x, 132, 9, .024, 4)); pine(c, x, y + 3, 11 + Math.floor(rnd() * 9), '#2d4a6b', '#9fb2dd'); }
+    for (let x = 0; x < w; x++) { const y = Math.round(hill(x, 157, 3, .02, 0)); c.fillStyle = '#b7c5e8'; c.fillRect(x, y, 1, H); c.fillStyle = '#e4ecff'; c.fillRect(x, y, 1, 3); }
+    const gy = x => Math.round(hill(x, 157, 3, .02, 0)) + 5;
+    const spots = [[.03, 38, 30, '#9c4a3a', '#6b3229'], [.155, 30, 38, '#c08a4e', '#7b4b32'], [.27, 42, 28, '#5a7a9a', '#5a3a34'], [.40, 32, 36, '#a85648', '#6b3229'], [.71, 36, 34, '#b8925a', '#7b4b32'], [.83, 40, 30, '#7a5a8a', '#5a3a34'], [.94, 32, 38, '#9c4a3a', '#6b3229']];
+    for (const [p, hw, hh, a, b] of spots) { const x = Math.floor(p * w); pine(c, x - 6, gy(x), 24, '#1f3f4a', '#dbe6ff'); house(c, x, gy(x), hw, hh, a, b); }
+    c.fillStyle = '#d3def8'; c.fillRect(0, 176, w, 40); c.fillStyle = '#f1f5ff'; c.fillRect(0, 176, w, 1); for (let i = 0; i < 260; i++) { c.fillStyle = pick(['#bccbec', '#f7faff', '#c8d5f2']); c.fillRect(Math.floor(rnd() * w), 178 + Math.floor(rnd() * 38), 1 + Math.floor(rnd() * 4), 1); }
+    c.fillStyle = '#3b2c2c'; for (let x = 0; x < w; x += 6) c.fillRect(x, 196, 4, 2); c.fillStyle = '#6f7590'; c.fillRect(0, 195, w, 1); // rails
+    pine(c, TX, 176, 70, '#17503a', '#eaf2ff'); c.fillStyle = '#4a2a1c'; c.fillRect(TX - 3, 176, 6, 5);
+    for (const [dx, col, s, rb] of [[-22, '#d04545', 8, '#ffe08a'], [-11, '#3e78c8', 6, '#ffffff'], [9, '#e0a83a', 7, '#c83a3a'], [19, '#4aa860', 9, '#ffffff']]) { c.fillStyle = col; c.fillRect(TX + dx, 183 - s, s + 2, s); c.fillStyle = rb; c.fillRect(TX + dx + (s >> 1), 183 - s, 2, s); c.fillRect(TX + dx, 183 - (s >> 1) - 1, s + 2, 1); }
+    const sx = Math.floor(w * .53); c.fillStyle = '#ffffff'; const ball = (x, y, r) => { for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) if (i * i + j * j <= r * r + 1) { c.fillStyle = i > r * .3 ? '#c5d2f0' : '#ffffff'; c.fillRect(x + i, y + j, 1, 1); } }; ball(sx, 178, 6); ball(sx, 169, 4); ball(sx, 162, 3); c.fillStyle = '#15131d'; c.fillRect(sx - 4, 159, 9, 1); c.fillRect(sx - 2, 154, 5, 5); c.fillRect(sx - 1, 161, 1, 1); c.fillRect(sx + 1, 161, 1, 1); c.fillStyle = '#f08a2c'; c.fillRect(sx, 163, 3, 1); c.fillStyle = '#d23c3c'; c.fillRect(sx - 3, 165, 7, 1); c.fillRect(sx + 2, 166, 2, 4); c.fillStyle = '#5a3826'; c.fillRect(sx - 9, 167, 6, 1); c.fillRect(sx + 4, 168, 5, 1);
+  });
+  flakes = Array.from({ length: Math.round(w * .8) }, () => ({ x: Math.random() * w, y: Math.random() * H, z: Math.random(), p: Math.random() * 7 }));
+}
+const BULB = ['#ff5a5a', '#ffd34d', '#5adb7a', '#63b4ff'], GONE = ['#5a2530', '#5a4a28', '#245038', '#27405e'];
+sketch((c, w, h, t, dt) => {
+  if (w !== W) build(w);
+  c.drawImage(back, 0, 0);
+  wins.forEach(([x, y], i) => { const f = Math.sin(t * 2 + i * 9) > .96 ? '#ffc65c' : '#ffd97a'; c.fillStyle = '#5a3626'; c.fillRect(x - 1, y - 1, 9, 9); c.fillStyle = f; c.fillRect(x, y, 7, 7); c.fillStyle = '#8a5a34'; c.fillRect(x + 3, y, 1, 7); c.fillRect(x, y + 3, 7, 1); c.fillStyle = '#f2f6ff'; c.fillRect(x - 1, y + 7, 9, 1); });
+  const beat = Math.floor(t * 1.6); for (const [x, y, k] of lights) { c.fillStyle = (k + beat) % 4 < 2 ? BULB[k] : GONE[k]; c.fillRect(x, y, 1, 1); }
+  // the tree: garlands of bulbs, and a star
+  for (let i = 0; i < 46; i++) { const k = (i + 3) / 50, y = 176 - 70 + Math.round(k * 68), wd = k * 70 * .40, x = TX + Math.round(Math.sin(i * 2.4) * wd), on = Math.sin(t * 2.2 + i * 1.7) > -.35; c.fillStyle = on ? BULB[i % 4] : GONE[i % 4]; c.fillRect(x, y, 2, 2); if (on) { c.globalAlpha = .16; c.fillRect(x - 2, y - 2, 6, 6); c.globalAlpha = 1; } }
+  const gl = .5 + .5 * Math.sin(t * 2.4); c.globalAlpha = .10 + .10 * gl; c.fillStyle = '#ffe28a'; c.fillRect(TX - 10, 95, 20, 20); c.fillRect(TX - 6, 91, 12, 28); c.globalAlpha = 1; c.fillStyle = '#ffe68c'; c.fillRect(TX - 1, 100, 2, 9); c.fillRect(TX - 4, 103, 8, 2); c.fillRect(TX - 3, 106, 2, 2); c.fillRect(TX + 1, 106, 2, 2); c.fillStyle = '#fff'; c.fillRect(TX - 1, 103, 2, 2);
+  // chimney smoke
+  if (Math.random() < dt * 5) { const [x, y] = chimneys[Math.floor(Math.random() * chimneys.length)]; smoke.push({ x, y, a: 0, v: 5, s: 2, col: '#aeb9da', life: 5 }); }
+  // the train
+  if (train > w + 30) { if ((hold -= dt) < 0) { train = -230; hold = 8 + Math.random() * 14; } } else { train += 34 * dt; if (Math.random() < dt * 7) smoke.push({ x: train + 207, y: 168, a: 0, v: 11, s: 3, col: '#eef2ff', life: 3 }); }
+  const X = Math.floor(train), box = (x, y, a, b, col) => { c.fillStyle = col; c.fillRect(X + x, y, a, b); };
+  for (let k = 0; k < 4; k++) { const x = k * 42, col = ['#b83a3a', '#2f7a4c', '#b83a3a', '#2f7a4c'][k]; box(x, 174, 39, 17, col); box(x, 172, 39, 2, '#eef3ff'); box(x, 184, 39, 1, '#f0cf6a'); for (let q = 0; q < 4; q++) box(x + 3 + q * 9, 176, 6, 6, '#ffe08a'); box(x + 39, 188, 3, 1, '#222'); for (const q of [6, 13, 26, 33]) box(x + q - 2, 191, 4, 4, '#1a1a24'); }
+  box(170, 168, 14, 23, '#23262f'); box(168, 166, 18, 2, '#eef3ff'); box(173, 172, 8, 7, '#ffd978'); box(184, 177, 30, 14, '#2c303b'); box(184, 183, 30, 1, '#d0a848'); box(205, 170, 5, 7, '#1c1e26'); box(204, 169, 7, 1, '#d0a848'); box(192, 174, 5, 3, '#d0a848'); box(214, 180, 2, 9, '#c83a3a'); box(214, 177, 2, 3, '#fff6c8'); c.globalAlpha = .16; c.fillStyle = '#fff6c8'; c.beginPath(); c.moveTo(X + 216, 178); c.lineTo(X + 262, 168); c.lineTo(X + 262, 194); c.fill(); c.globalAlpha = 1;
+  const turn = Math.floor(train / 3) % 2; for (const q of [175, 188, 197, 207]) { box(q - 3, 189, 7, 6, '#15151d'); box(q - 1 + turn, 191, 2, 2, '#b04848'); } box(186, turn ? 191 : 193, 22, 1, '#a8adbd');
+  for (const s of smoke) { s.a += dt; s.y -= s.v * dt; s.x -= (3 + s.a * 2) * dt; const z = Math.round(s.s + s.a * 1.7); c.globalAlpha = Math.max(0, .55 * (1 - s.a / s.life)); c.fillStyle = s.col; c.fillRect(Math.floor(s.x - z / 2), Math.floor(s.y - z / 2), z, z); } c.globalAlpha = 1; smoke = smoke.filter(s => s.a < s.life);
+  for (const f of flakes) { f.y += (10 + f.z * 22) * dt; f.x += (Math.sin(t * .8 + f.p) * 6 - 3) * dt; if (f.y > H) { f.y = -2; f.x = Math.random() * (w + 20); } if (f.x < -2) f.x += w + 2; c.fillStyle = f.z > .55 ? '#ffffff' : '#a9b7de'; const s = f.z > .9 ? 2 : 1; c.fillRect(Math.floor(f.x), Math.floor(f.y), s, s); }
+}, { fps: 24, pixel: H });
+</script></body>

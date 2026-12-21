@@ -1,0 +1,160 @@
+<!DOCTYPE html><meta charset="utf-8">
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#000}canvas{position:fixed;inset:0;width:100vw;height:100vh}</style>
+<body><canvas></canvas><script src="../common.js"></script><script>
+// A wallpaper put together in the wallpaper maker: a background, some text, moving emojis and an optional clock.
+// The settings arrive in ?c=…; the maker's live preview calls apply() directly. ?still=1 draws one frame only.
+const DEFAULT = {
+  text: 'Hello 👋', font: 'Segoe UI', weight: 700, size: 10, color: '#ffffff', color2: '#ffd36e', effect: 'glow', pos: 'center',
+  bg: { style: 'flow', c1: '#141e46', c2: '#ff7eb3', c3: '#6a3093' },
+  emoji: { list: '✨🚀🌙⭐', mode: 'float', count: 24, size: 5 }, clock: false, speed: 1
+};
+const q = new URLSearchParams(location.search), still = q.has('still');
+let cfg = DEFAULT;
+try { if (q.get('c')) cfg = merge(DEFAULT, JSON.parse(q.get('c'))); } catch { }
+function merge(a, b) { const o = { ...a }; for (const k in b) o[k] = b[k] && typeof b[k] === 'object' && !Array.isArray(b[k]) ? merge(a[k] || {}, b[k]) : b[k]; return o; }
+
+const cv = document.querySelector('canvas'), g = cv.getContext('2d');
+const graphemes = s => [...new Intl.Segmenter().segment(s || '')].map(x => x.segment);
+let W, H, parts = [], sprites = new Map(), stars = [], seedT = 0;
+const rnd = (a, b) => a + Math.random() * (b - a);
+
+function size() {
+  const k = devicePixelRatio * (window.wallpaper?.settings.quality || 1);
+  W = innerWidth; H = innerHeight; cv.width = Math.round(W * k); cv.height = Math.round(H * k); g.setTransform(k, 0, 0, k, 0, 0);
+  stars = Array.from({ length: 260 }, () => ({ x: Math.random(), y: Math.random(), r: rnd(.3, 1.6), p: rnd(0, 7) }));
+  sprites.clear(); spawn();
+}
+function sprite(e, px) { // emojis are drawn once into a small picture, then reused
+  const key = e + px; if (sprites.has(key)) return sprites.get(key);
+  const c = document.createElement('canvas'), k = devicePixelRatio; c.width = c.height = Math.ceil(px * 1.4 * k);
+  const x = c.getContext('2d'); x.scale(k, k); x.font = `${px}px "Segoe UI Emoji","Segoe UI Symbol",sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(e, px * .7, px * .74);
+  sprites.set(key, c); return c;
+}
+function spawn() {
+  const list = graphemes(cfg.emoji.list).filter(s => s.trim()), n = list.length ? Math.min(200, cfg.emoji.count | 0) : 0;
+  parts = Array.from({ length: n }, (_, i) => ({
+    e: list[i % list.length], x: Math.random() * W, y: Math.random() * H, s: rnd(.6, 1.3), a: rnd(0, 7), v: rnd(.5, 1.2),
+    vx: rnd(-1, 1) * 90, vy: rnd(-1, 1) * 90, r: rnd(.25, .5), ox: 0, oy: 0
+  }));
+}
+window.apply = c => { const old = JSON.stringify(cfg.emoji); cfg = merge(DEFAULT, c); if (JSON.stringify(cfg.emoji) !== old) spawn(); };
+addEventListener('resize', size); addEventListener('wallpapersettings', size); size();
+
+// ---- backgrounds ----
+function hex(c, a = 1) { const n = parseInt((c || '#000').slice(1), 16); return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`; }
+function background(t) {
+  const { style, c1, c2, c3 } = cfg.bg;
+  if (style === 'solid') { g.fillStyle = c1; g.fillRect(0, 0, W, H); return; }
+  if (style === 'gradient') { const l = g.createLinearGradient(0, 0, W, H); l.addColorStop(0, c1); l.addColorStop(.55, c3); l.addColorStop(1, c2); g.fillStyle = l; g.fillRect(0, 0, W, H); return; }
+  if (style === 'flow') {
+    g.fillStyle = c1; g.fillRect(0, 0, W, H);
+    [[c2, .3, .3, .21], [c3, .7, .6, .17], [c2, .6, .2, .13], [c3, .2, .8, .19], [c1, .5, .5, .11]].forEach(([c, x, y, f], i) => {
+      const cx = W * (x + .22 * Math.sin(t * f + i * 2)), cy = H * (y + .22 * Math.cos(t * f * .8 + i)), r = Math.max(W, H) * (.45 + .1 * Math.sin(t * .3 + i));
+      const rg = g.createRadialGradient(cx, cy, 0, cx, cy, r); rg.addColorStop(0, hex(c, .75)); rg.addColorStop(1, hex(c, 0)); g.fillStyle = rg; g.fillRect(0, 0, W, H);
+    });
+    return;
+  }
+  if (style === 'stars') {
+    const l = g.createLinearGradient(0, 0, 0, H); l.addColorStop(0, c1); l.addColorStop(1, c3); g.fillStyle = l; g.fillRect(0, 0, W, H);
+    for (const s of stars) { g.fillStyle = hex(c2, .35 + .65 * (.5 + .5 * Math.sin(t * 1.5 + s.p * 9))); g.beginPath(); g.arc(s.x * W, s.y * H, s.r, 0, 7); g.fill(); }
+    const k = (t * .12) % 1; if (k < .25) { const x = W * (.1 + .8 * ((Math.floor(t * .12) * .37) % 1)), y = H * .25, p = k / .25; g.strokeStyle = hex(c2, 1 - p); g.lineWidth = 2; g.beginPath(); g.moveTo(x + p * 260, y + p * 130); g.lineTo(x + p * 260 - 90, y + p * 130 - 45); g.stroke(); }
+    return;
+  }
+  if (style === 'synthwave') {
+    const hz = H * .62, l = g.createLinearGradient(0, 0, 0, hz); l.addColorStop(0, c1); l.addColorStop(1, c3); g.fillStyle = l; g.fillRect(0, 0, W, hz);
+    const sr = H * .22, sg = g.createLinearGradient(0, hz - 2 * sr, 0, hz); sg.addColorStop(0, c2); sg.addColorStop(1, c3);
+    g.save(); g.beginPath(); g.arc(W / 2, hz, sr, Math.PI, 0); g.clip(); g.fillStyle = sg; g.fillRect(W / 2 - sr, hz - sr, 2 * sr, sr);
+    g.fillStyle = c3; for (let i = 0; i < 6; i++) { const y = hz - sr * .45 + i * sr * .1 + (t * 6 % (sr * .1)); g.fillRect(W / 2 - sr, y, 2 * sr, 2 + i * 1.3); } g.restore();
+    g.fillStyle = c1; g.fillRect(0, hz, W, H - hz); g.strokeStyle = c2; g.lineWidth = 1.5; g.globalAlpha = .9;
+    for (let i = -20; i <= 20; i++) { g.beginPath(); g.moveTo(W / 2 + i * W * .02, hz); g.lineTo(W / 2 + i * W * .2, H); g.stroke(); }
+    for (let i = 0; i < 14; i++) { const z = ((i + t * .8) % 14) / 14, y = hz + (H - hz) * z * z; g.globalAlpha = z; g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
+    g.globalAlpha = 1; return;
+  }
+  if (style === 'bubbles') {
+    const l = g.createLinearGradient(0, 0, 0, H); l.addColorStop(0, c1); l.addColorStop(1, c3); g.fillStyle = l; g.fillRect(0, 0, W, H);
+    for (let i = 0; i < 34; i++) { const s = ((i * 7919) % 1000) / 1000, r = H * (.02 + .07 * ((i * 31) % 10) / 10), x = W * s + Math.sin(t * .4 + i) * 30, y = H + r - ((t * (14 + i % 5 * 6) + i * 137) % (H + 2 * r));
+      const rg = g.createRadialGradient(x, y, 0, x, y, r); rg.addColorStop(0, hex(c2, .05)); rg.addColorStop(.85, hex(c2, .22)); rg.addColorStop(1, hex(c2, 0)); g.fillStyle = rg; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); }
+    return;
+  }
+  // waves
+  g.fillStyle = c1; g.fillRect(0, 0, W, H);
+  for (let i = 0; i < 5; i++) {
+    const k = i / 4, y0 = H * (.45 + .11 * i), a = H * (.035 + .01 * i);
+    const l = g.createLinearGradient(0, y0 - a, 0, H); l.addColorStop(0, hex(i % 2 ? c2 : c3, .35 + .13 * i)); l.addColorStop(1, hex(c1, .9)); g.fillStyle = l;
+    g.beginPath(); g.moveTo(0, H); for (let x = 0; x <= W + 10; x += 10) g.lineTo(x, y0 + a * Math.sin(x / W * (5 + i) + t * (.5 + k * .4) + i)); g.lineTo(W, H); g.fill();
+  }
+}
+
+// ---- text ----
+function anchor() {
+  const p = cfg.pos, x = p.includes('left') ? W * .07 : p.includes('right') ? W * .93 : W / 2, y = p.includes('top') ? H * .2 : p.includes('bottom') ? H * .74 : H * .46;
+  return { x, y, align: p.includes('left') ? 'left' : p.includes('right') ? 'right' : 'center' };
+}
+function textBlock(t) {
+  const px = H * cfg.size / 100, lines = (cfg.text || '').split('\n'), { x, y, align } = anchor(), lh = px * 1.15, eff = cfg.effect;
+  g.font = `${cfg.weight} ${px}px "${cfg.font}","Segoe UI Emoji",sans-serif`; g.textBaseline = 'middle'; g.lineJoin = 'round';
+  const top = y - (lines.length - 1) * lh / 2 - (cfg.clock ? px * .45 : 0);
+  let shown = Infinity;
+  if (eff === 'typewriter') { const total = graphemes(cfg.text).length, cyc = total * .09 + 3.5; shown = Math.floor(Math.min(1, ((t % cyc) / (total * .09))) * total); }
+  let count = 0, flick = eff === 'neon' ? (Math.sin(t * 37) > .96 || (t % 7) < .08 ? .45 : 1) : 1;
+  const scale = eff === 'pulse' ? 1 + .04 * Math.sin(t * 2.4) : 1;
+  lines.forEach((line, li) => {
+    const ly = top + li * lh, chars = graphemes(line), w = g.measureText(line).width;
+    let cx = align === 'left' ? x : align === 'right' ? x - w : x - w / 2;
+    g.save(); g.translate(x, ly); g.scale(scale, scale); g.translate(-x, -ly);
+    for (const ch of chars) {
+      const cw = g.measureText(ch).width;
+      if (count++ >= shown) break;
+      const dy = eff === 'wave' ? Math.sin(t * 3 + cx / px * 1.2) * px * .12 : 0;
+      let fill = cfg.color;
+      if (eff === 'rainbow') fill = `hsl(${(cx / W * 360 + t * 60) % 360},90%,65%)`;
+      if (eff === 'gradient') { const l = g.createLinearGradient(0, ly - px / 2, 0, ly + px / 2); l.addColorStop(0, cfg.color); l.addColorStop(1, cfg.color2); fill = l; }
+      g.textAlign = 'left';
+      if (eff === 'glow' || eff === 'neon') { g.shadowColor = cfg.color2; g.shadowBlur = px * (eff === 'neon' ? .45 : .3) * flick; }
+      if (eff === 'shadow') { g.shadowColor = 'rgba(0,0,0,.55)'; g.shadowBlur = px * .12; g.shadowOffsetX = px * .06; g.shadowOffsetY = px * .08; }
+      if (eff === 'outline') { g.strokeStyle = cfg.color2; g.lineWidth = px * .08; g.strokeText(ch, cx, ly + dy); }
+      g.globalAlpha = flick; g.fillStyle = fill; g.fillText(ch, cx, ly + dy);
+      if (eff === 'neon') { g.shadowBlur = 0; g.globalAlpha = .9 * flick; g.fillStyle = '#ffffff'; g.fillText(ch, cx, ly + dy); }
+      g.globalAlpha = 1; g.shadowBlur = 0; g.shadowOffsetX = g.shadowOffsetY = 0;
+      cx += cw;
+    }
+    if (eff === 'typewriter' && count <= shown + 1 && li === lines.length - 1 && Math.floor(t * 2) % 2) { g.fillStyle = cfg.color; g.fillRect(cx + px * .05, ly - px * .4, px * .07, px * .8); }
+    g.restore();
+  });
+  if (cfg.clock) {
+    const d = clock(), cy = top + lines.length * lh + px * .15, cpx = Math.max(H * .035, px * .55);
+    g.font = `${cfg.weight} ${cpx}px "${cfg.font}",sans-serif`; g.textAlign = align; g.fillStyle = cfg.color; g.globalAlpha = .92;
+    if (cfg.effect === 'glow' || cfg.effect === 'neon') { g.shadowColor = cfg.color2; g.shadowBlur = cpx * .25; }
+    g.fillText(d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), x, cy + cpx * .2);
+    g.font = `${Math.max(400, cfg.weight - 300)} ${cpx * .38}px "${cfg.font}",sans-serif`; g.shadowBlur = 0; g.globalAlpha = .75;
+    g.fillText(d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' }), x, cy + cpx * .95); g.globalAlpha = 1;
+  }
+}
+
+// ---- emojis ----
+function emojis(t, dt) {
+  const base = H * cfg.emoji.size / 100, mode = cfg.emoji.mode, { x: ax, y: ay } = anchor(), mx = mouse.x * W, my = mouse.y * H;
+  for (const p of parts) {
+    const s = base * p.s;
+    if (mode === 'float') { p.y -= dt * H * .05 * p.v; if (p.y < -s) { p.y = H + s; p.x = Math.random() * W; } }
+    else if (mode === 'rain') { p.y += dt * H * .16 * p.v; p.a += dt * p.v; if (p.y > H + s) { p.y = -s; p.x = Math.random() * W; } }
+    else if (mode === 'bounce') { p.x += p.vx * dt * 1.6; p.y += p.vy * dt * 1.6; if (p.x < s / 2 || p.x > W - s / 2) p.vx *= -1; if (p.y < s / 2 || p.y > H - s / 2) p.vy *= -1; p.x = Math.min(W - s / 2, Math.max(s / 2, p.x)); p.y = Math.min(H - s / 2, Math.max(s / 2, p.y)); }
+    else if (mode === 'orbit') { p.a += dt * .35 * p.v; const r = H * (.22 + p.r * .5); p.x = ax + Math.cos(p.a) * r * 1.5; p.y = ay + Math.sin(p.a) * r * .62; }
+    // the mouse pushes emojis aside; they drift back
+    const dx = p.x + p.ox - mx, dy = p.y + p.oy - my, d = Math.hypot(dx, dy), reach = H * .12;
+    if (mouse.inside && d < reach && d > 0) { p.ox += dx / d * (reach - d) * dt * 6; p.oy += dy / d * (reach - d) * dt * 6; }
+    p.ox *= Math.exp(-dt * 1.5); p.oy *= Math.exp(-dt * 1.5);
+    const sway = mode === 'float' ? Math.sin(t * .8 + p.a) * s * .4 : mode === 'scatter' ? 0 : 0, bob = mode === 'scatter' ? Math.sin(t * 1.3 + p.a) * s * .15 : 0;
+    const img = sprite(p.e, Math.round(s)), x = p.x + p.ox + sway, y = p.y + p.oy + bob;
+    g.save(); g.translate(x, y); if (mode === 'rain' || mode === 'bounce') g.rotate(Math.sin(p.a) * .5); g.drawImage(img, -s * .7, -s * .74, s * 1.4, s * 1.4); g.restore();
+  }
+}
+let prev = 0, time = 0;
+requestAnimationFrame(function frame(t) {
+  if (!still) requestAnimationFrame(frame);
+  const dt = prev ? Math.min(t - prev, 100) / 1000 * (cfg.speed || 1) : 0; prev = t; time += dt;
+  const T = still ? 3 : time;
+  background(T);
+  if (cfg.emoji.mode === 'orbit' || cfg.emoji.mode === 'scatter') { emojis(T, dt); textBlock(T); } else { textBlock(T); emojis(T, dt); }
+});
+</script></body>
