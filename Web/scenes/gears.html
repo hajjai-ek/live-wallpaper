@@ -54,7 +54,7 @@ sketch((c, w, h, t) => {
     g.a = p ? g.d + Math.PI - Math.PI / g.n + (g.d - p.a) * p.n / g.n : all / 60 * TAU; });
   const light = (g) => { c.save(); c.globalCompositeOperation = 'soft-light'; const q = c.createLinearGradient(g.px - g.r, g.py - g.r, g.px + g.r, g.py + g.r); q.addColorStop(0, 'rgba(255,255,255,.55)'); q.addColorStop(1, 'rgba(0,0,0,.55)'); c.fillStyle = q; c.beginPath(); c.arc(g.px, g.py, g.r + u, 0, TAU); c.fill(); c.restore(); };
   for (const g of WHEELS) { c.drawImage(g.sh, g.px - g.sh.width / 2 + u * 1.5, g.py - g.sh.height / 2 + u * 3); }
-  for (const g of WHEELS) { c.save(); c.translate(g.px, g.py); c.rotate(g.a); c.drawImage(g.pic, -g.pic.width / 2, -g.pic.height / 2); c.restore(); light(g); }
+  for (const g of WHEELS) { c.save(); c.translate(g.px, g.py); c.rotate(g.a % TAU); /* within one turn: the canvas rounds huge angles, and the wheels would stand still */ c.drawImage(g.pic, -g.pic.width / 2, -g.pic.height / 2); c.restore(); light(g); }
   c.drawImage(dial, w / 2 - dial.width / 2, h / 2 - dial.height / 2);
   const D = h * .385; hand(c, hr / 12 * TAU, D * .60, u * 2.2, '#15244a'); hand(c, m / 60 * TAU, D * .90, u * 1.7, '#15244a'); hand(c, s / 60 * TAU, D * .95, u * .5, '#c02a1c');
   c.fillStyle = '#e6c98c'; c.beginPath(); c.arc(w / 2, h / 2, u * 2, 0, TAU); c.fill(); c.fillStyle = '#6b4a1c'; c.beginPath(); c.arc(w / 2, h / 2, u * .8, 0, TAU); c.fill();
