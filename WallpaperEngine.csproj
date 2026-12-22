@@ -14,12 +14,13 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <Version>1.0.2</Version>
+    <Version>1.0.3</Version>
     <Product>Live Wallpaper</Product>
     <PathMap>$(MSBuildProjectDirectory)=/src</PathMap> <!-- keeps this PC's folder names out of the program -->
     <Company>Emil</Company>
     <AssemblyTitle>Live Wallpaper</AssemblyTitle>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <PublishReadyToRun>true</PublishReadyToRun> <!-- compiled ahead, so it starts faster -->
     <DefaultItemExcludes>$(DefaultItemExcludes);App\**;dist\**;installer\**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>

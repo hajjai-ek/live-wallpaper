@@ -83,9 +83,11 @@ chcp 65001 >nul
 rem Removes Live Wallpaper: closes it, puts the normal wallpaper back, deletes its shortcuts, registry entries and this folder.
 echo Removing Live Wallpaper...
 ""%~dp0{Exe}"" --exit
+rem Start with Windows is only switched off if it starts this copy.
+""%~dp0{Exe}"" --remove-autostart
 ping -n 3 127.0.0.1 >nul
 {(register ? $@"reg delete ""HKCU\{UninstallKey}"" /f >nul 2>&1
-rem Start with Windows is only switched off if it starts this copy.
+rem (versions before 1.0.3 started with Windows through the Run key)
 reg query ""HKCU\{RunKey}"" /v LiveWallpaper 2>nul | find /i ""%~dp0{Exe}"" >nul && reg delete ""HKCU\{RunKey}"" /v LiveWallpaper /f >nul 2>&1
 del ""{startMenu}"" >nul 2>&1
 del ""{desk}"" >nul 2>&1

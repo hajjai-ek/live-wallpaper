@@ -20,7 +20,7 @@
       if (rt < due - 2) return schedule();
       due = Math.max(due + 1000 / s.fps, rt);
     }
-    frames++;
+    if (++frames === 3) window.chrome?.webview?.postMessage({ drawn: true }); // the page has a picture to show
     const t = now();
     for (const id of [...queue.keys()]) {
       const cb = queue.get(id);

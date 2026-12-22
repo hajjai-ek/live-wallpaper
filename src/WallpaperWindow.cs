@@ -40,10 +40,13 @@ class WallpaperWindow : Form
     public async Task<bool> StartAsync(CoreWebView2Environment env)
     {
         _ = Handle;
-        if (!DesktopLayer.Attach(Handle, Screen.Bounds)) return false;
+        // Invisible until the page has drawn its first picture, so the desktop never goes black while it loads.
+        if (!DesktopLayer.Attach(Handle, Screen.Bounds, 0)) return false;
         Show();
-        DesktopLayer.Attach(Handle, Screen.Bounds); // showing the form may reset its place in the stack
+        DesktopLayer.Attach(Handle, Screen.Bounds, 0); // showing the form may reset its place in the stack
+        Timing.Mark($"window behind the icons on {Screen.DeviceName}");
         await view.EnsureCoreWebView2Async(env);
+        Timing.Mark($"browser view ready on {Screen.DeviceName}");
 
         var core = view.CoreWebView2;
         core.Settings.AreDefaultContextMenusEnabled = false;
@@ -61,8 +64,15 @@ class WallpaperWindow : Form
                 !(u.Host == WebHost.AppHost || u.Host == wallpaper?.Host || e.Uri == "about:blank")) e.Cancel = true;
         };
         core.DOMContentLoaded += (_, _) => PushSettings();
+        core.NavigationCompleted += async (_, _) =>
+        {
+            Timing.Mark($"page loaded on {Screen.DeviceName}");
+            await Task.Delay(600); // pictures, videos and web pages do not tell when they are drawn
+            Reveal();
+        };
         core.WebMessageReceived += (_, e) =>
         {
+            if (e.WebMessageAsJson == "{\"drawn\":true}") { Timing.Mark($"first frames drawn on {Screen.DeviceName}"); Reveal(); return; }
             // Only the app's own scenes may take clicks from the desktop, not imported web pages.
             if (!e.Source.StartsWith($"https://{WebHost.AppHost}/scenes/")) return;
             using var doc = JsonDocument.Parse(e.WebMessageAsJson);
@@ -78,6 +88,20 @@ class WallpaperWindow : Form
         ready = true;
         if (wallpaper is not null) ShowWallpaper(wallpaper);
         return true;
+    }
+
+    bool revealed;
+    /// <summary>Fades the wallpaper in over the normal one, once.</summary>
+    async void Reveal()
+    {
+        if (revealed || IsDisposed) return;
+        revealed = true;
+        for (int i = 1; i <= 10; i++)
+        {
+            if (IsDisposed || !DesktopLayer.SetOpacity(Handle, (byte)(255 * i / 10))) break;
+            await Task.Delay(20);
+        }
+        Timing.Mark($"shown on {Screen.DeviceName}");
     }
 
     public void ShowWallpaper(Wallpaper w)

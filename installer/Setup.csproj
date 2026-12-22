@@ -10,7 +10,7 @@
     <RootNamespace>LiveWallpaperSetup</RootNamespace>
     <ApplicationIcon>..\app.ico</ApplicationIcon>
     <ApplicationManifest>setup.manifest</ApplicationManifest>
-    <Version>1.0.2</Version>
+    <Version>1.0.3</Version>
     <Product>Live Wallpaper Setup</Product>
     <Company>Emil</Company>
     <AssemblyTitle>Live Wallpaper Setup</AssemblyTitle>

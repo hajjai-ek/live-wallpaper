@@ -1,62 +1,244 @@
 <!DOCTYPE html><meta charset="utf-8"><body><script src="../common.js"></script><script src="../sketch.js"></script><script>
-// A clockwork that shows the real time. The wheels really mesh: each turns as fast as its number of teeth demands.
-const TAU = Math.PI * 2;
-// teeth, the wheel it is driven by, the direction from that wheel, metal, spokes. The first is the seconds wheel.
-const WHEELS = [
-  { n: 60, x: 0, y: .0, m: 0, sp: 6 }, { n: 24, by: 0, d: 2.55, m: 1, sp: 5 }, { n: 72, by: 1, d: 2.95, m: 2, sp: 7 }, { n: 18, by: 2, d: 1.9, m: 0, sp: 4 }, { n: 44, by: 3, d: 2.7, m: 1, sp: 6 },
-  { n: 30, by: 0, d: .45, m: 2, sp: 5 }, { n: 64, by: 5, d: -.15, m: 0, sp: 8 }, { n: 20, by: 6, d: -1.15, m: 1, sp: 4 }, { n: 48, by: 7, d: -.55, m: 2, sp: 6 }, { n: 26, by: 6, d: 1.25, m: 1, sp: 5 }, { n: 36, by: 2, d: -1.9, m: 1, sp: 5 }, { n: 22, by: 0, d: -1.15, m: 2, sp: 4 }, { n: 40, by: 11, d: -.35, m: 0, sp: 6 }, { n: 34, by: 9, d: 2.3, m: 2, sp: 5 }, { n: 28, by: 4, d: -1.0, m: 2, sp: 5 }, { n: 56, by: 14, d: -.55, m: 0, sp: 7 }];
-const METAL = [['#f7dc96', '#c08a36', '#5e3a12'], ['#f0b48a', '#a65e36', '#4a2210'], ['#dfe3e8', '#8d96a1', '#3a4048']];
-let W = 0, Hh = 0, back, dial, u;
-function wheel(g) { // a picture of one wheel, light from the top left is added later so that it does not turn along
-  const R = g.r + u * 1.3, S = Math.ceil(R * 2 + 6);
-  return sheet(S, S, c => {
-    c.translate(S / 2, S / 2); const [hi, mid, lo] = METAL[g.m];
-    const path = o => { c.beginPath(); for (let i = 0; i < g.n; i++) for (const [a, r] of [[-.27, -1.15], [-.14, 1], [.14, 1], [.27, -1.15]]) { const q = (i + a) / g.n * TAU; c.lineTo(Math.cos(q) * (g.r + r * u - o), Math.sin(q) * (g.r + r * u - o)); } c.closePath(); };
-    const rim = g.r - u * 4.2, hub = Math.max(u * 3.2, g.r * .2);
-    path(0); c.moveTo(rim, 0);
-    if (g.n >= 18) for (let i = 0; i < g.sp; i++) { const a = i / g.sp * TAU, b = (i + 1) / g.sp * TAU, w1 = .10 * 6 / g.sp, w2 = .32 * 6 / g.sp; c.moveTo(Math.cos(a + w1) * rim, Math.sin(a + w1) * rim); c.arc(0, 0, rim, a + w1, b - w1); c.arc(0, 0, hub, b - w2, a + w2, true); c.closePath(); }
-    const gr = c.createRadialGradient(0, 0, 0, 0, 0, g.r); gr.addColorStop(0, hi); gr.addColorStop(.35, mid); gr.addColorStop(.78, mid); gr.addColorStop(.9, hi); gr.addColorStop(1, mid);
-    c.fillStyle = gr; c.fill('evenodd'); c.lineWidth = Math.max(1, u * .28); c.strokeStyle = lo; c.stroke();
-    c.globalAlpha = .22; c.lineWidth = 1; c.strokeStyle = lo; for (let r = g.r - u * 3.8; r < g.r - u * 1.8; r += 3) { c.beginPath(); c.arc(0, 0, r, 0, TAU); c.stroke(); } c.globalAlpha = 1;
-    c.beginPath(); c.arc(0, 0, hub * .62, 0, TAU); c.fillStyle = lo; c.fill(); c.beginPath(); c.arc(0, 0, hub * .5, 0, TAU); c.fillStyle = hi; c.fill(); c.fillStyle = lo; c.fillRect(-hub * .38, -hub * .07, hub * .76, hub * .14);
+// A real clock movement, showing the real time. Like a skeleton clock, everything is in view and every wheel drives the
+// next one through a pinion, with real tooth counts:
+//   mainspring barrel 80 → centre pinion 10 · centre wheel 96 (1 turn an hour, minute hand) → third pinion 12 ·
+//   third wheel 90 → fourth pinion 12 · fourth wheel 80 (1 turn a minute, second hand) → escape pinion 8 · escape wheel 15,
+//   held back by the lever and the balance wheel, which swings 2.5 times a second: 5 ticks a second, as in a watch.
+//   Motion works under the hands: centre pinion 10 → minute wheel 30 · minute pinion 10 → hour wheel 40 (12:1).
+// Every angle follows from the time of day, so the wheels, the hands and the ticks always agree.
+const TAU = Math.PI * 2, M = .0045, MA = M, MB = MA * .8;         // tooth sizes ("modules") as parts of the screen height
+const RE = .075, RB = .1;                                           // escape wheel and balance radii
+let W = 0, H = 0, U, X0, Y0, A, bg, front, spr = {};
+
+const at = (p, r, a) => [p[0] + Math.cos(a) * r, p[1] + Math.sin(a) * r];
+// One gear relative to another it meshes with: the driven one's turning is fixed by the driver's (see mesh()).
+function plan() {
+  const C = [-.27, .055], a = {};
+  a.center = { p: C, K: 0, s: 1, B: 18000 };                        // B: ticks (beats) per turn; 18000 = one hour
+  a.barrel = { p: at(C, M * (80 + 10) / 2, Math.PI * .8) };
+  a.third = { p: at(C, M * (96 + 12) / 2, -.44) };
+  a.fourth = { p: at(a.third.p, M * (90 + 12) / 2, -.2) };
+  a.escape = { p: at(a.fourth.p, M * (80 + 8) / 2, -1.22) };
+  a.minute = { p: at(C, MA * (10 + 30) / 2, 1.57) };
+  a.hour = { p: C };
+  mesh(a.center, 10, a.barrel, 80); mesh(a.center, 96, a.third, 12); mesh(a.third, 90, a.fourth, 12);
+  mesh(a.fourth, 80, a.escape, 8); mesh(a.center, 10, a.minute, 30); mesh(a.minute, 10, a.hour, 40);
+  a.lever = at(a.escape.p, RE * 1.3, 0);
+  a.balance = at(a.lever, .15, .45);
+  return a;
+}
+// Y is turned by X. Each picture has a tooth at angle 0; a tooth of X at the meeting point stands in a gap of Y,
+// and both roll on their pitch circles. Angles are kept as K + s·TAU·(beats / B), so nothing ever drifts or jumps.
+function mesh(X, nX, Y, nY) {
+  const d = Math.atan2(Y.p[1] - X.p[1], Y.p[0] - X.p[0]);
+  Y.K = d + Math.PI - Math.PI / nY + d * nX / nY - X.K * nX / nY; Y.s = -X.s; Y.B = X.B * nY / nX;
+}
+const angle = (g, b) => g.K + g.s * TAU * ((b % g.B) / g.B);
+
+// ---- pictures, drawn once per screen size ----
+function toothed(c, n, R, add, ded, half, round) { // gear outline; half: half a tooth's width at the pitch circle
+  const p = TAU / n, rr = R - ded, ra = R + add, P = (r, a) => [Math.cos(a) * r, Math.sin(a) * r];
+  for (let i = 0; i < n; i++) {
+    const a = i * p, f = half * 1.08;
+    const q = P(rr, a - f); i ? c.lineTo(...q) : c.moveTo(...q);
+    c.lineTo(...P(R, a - half)); c.quadraticCurveTo(...P(ra, a - half * round), ...P(ra, a));
+    c.quadraticCurveTo(...P(ra, a + half * round), ...P(R, a + half)); c.lineTo(...P(rr, a + f));
+    c.arc(0, 0, rr, a + f, a + p - f);
+  }
+  c.closePath();
+}
+function crossings(c, k, rin, rout, w) { // the cut-outs between the spokes (filled with even-odd)
+  for (let i = 0; i < k; i++) {
+    const a0 = i / k * TAU, a1 = (i + 1) / k * TAU, wo = w / rout, wi = w * 1.7 / rin;
+    c.moveTo(Math.cos(a0 + wo) * rout, Math.sin(a0 + wo) * rout); c.arc(0, 0, rout, a0 + wo, a1 - wo);
+    c.arc(0, 0, rin, a1 - wi, a0 + wi, true); c.closePath();
+  }
+}
+function metal(c, R, kind) { // brass with a fine circular grain, or polished steel
+  if (kind === 'steel') {
+    const g = c.createLinearGradient(-R, -R, R, R); g.addColorStop(0, '#eef1f4'); g.addColorStop(.45, '#9aa3ad'); g.addColorStop(1, '#4d545c'); return g;
+  }
+  const g = c.createRadialGradient(0, 0, 0, 0, 0, R); g.addColorStop(0, '#f3d58c'); g.addColorStop(.5, '#d7ac55'); g.addColorStop(.85, '#c39439'); g.addColorStop(1, '#a87a2a'); return g;
+}
+function sprite(R, paint) { const S = Math.ceil(R * 2 * U + 8); return sheet(S, S, (c, s) => { c.translate(s / 2, s / 2); c.scale(U, U); paint(c); }); }
+function shadowOf(img) { return sheet(img.width + 40, img.height + 40, c => { c.filter = `blur(${U * .006}px) brightness(0)`; c.globalAlpha = .6; c.drawImage(img, 20, 20); }); }
+function grain(c, R) { c.save(); c.clip('evenodd'); c.lineWidth = 1 / U; for (let r = R * .12; r < R; r += 2.2 / U) { c.strokeStyle = `rgba(${r % (6 / U) < 3 / U ? '255,240,200' : '90,60,20'},.06)`; c.beginPath(); c.arc(0, 0, r, 0, TAU); c.stroke(); } c.restore(); }
+function wheel(n, k, kind = 'brass') { // a wheel with k spokes
+  const R = M * n / 2, ra = R + M;
+  return sprite(ra, c => {
+    c.beginPath(); toothed(c, n, R, M * 1.0, M * 1.3, TAU / n * .25, .9); crossings(c, k, Math.max(.022, R * .2), R - M * 1.3 - R * .08, R * .035);
+    c.fillStyle = metal(c, ra, kind); c.fill('evenodd'); grain(c, ra);
+    c.lineWidth = 1.2 / U; c.strokeStyle = 'rgba(70,40,10,.85)'; c.stroke();
+    c.beginPath(); c.arc(0, 0, Math.max(.022, R * .2) * .55, 0, TAU); c.fillStyle = metal(c, .02, 'steel'); c.fill(); c.strokeStyle = 'rgba(0,0,0,.5)'; c.stroke();
   });
+}
+function pinion(n, m) { // polished steel leaves on the arbor
+  const R = m * n / 2, ra = R + m * .9;
+  return sprite(ra + .004, c => {
+    c.beginPath(); toothed(c, n, R, m * .9, m * 1.55, TAU / n * .2, 1.25);
+    c.fillStyle = metal(c, ra, 'steel'); c.fill(); c.lineWidth = 1 / U; c.strokeStyle = 'rgba(20,25,30,.9)'; c.stroke();
+    c.beginPath(); c.arc(0, 0, (R - m * 1.55) * .8, 0, TAU); c.fillStyle = 'rgba(255,255,255,.35)'; c.fill();
+  });
+}
+function motionWheel(n, m, k) { // the small brass wheels of the motion works
+  const R = m * n / 2, ra = R + m;
+  return sprite(ra, c => {
+    c.beginPath(); toothed(c, n, R, m, m * 1.3, TAU / n * .25, .9); crossings(c, k, R * .3, R - m * 1.3 - R * .1, R * .06);
+    c.fillStyle = metal(c, ra, 'brass'); c.fill('evenodd'); grain(c, ra); c.lineWidth = 1 / U; c.strokeStyle = 'rgba(70,40,10,.85)'; c.stroke();
+  });
+}
+function escapeWheel() { // 15 club teeth, in steel
+  const n = 15, p = TAU / n, rr = RE * .74, P = (r, a) => [Math.cos(a) * r, Math.sin(a) * r];
+  return sprite(RE + .003, c => {
+    c.beginPath();
+    for (let i = 0; i < n; i++) {
+      const a = i * p; i ? c.lineTo(...P(rr, a)) : c.moveTo(...P(rr, a));
+      c.lineTo(...P(RE * .98, a + p * .06)); c.lineTo(...P(RE, a + p * .12)); c.lineTo(...P(RE * .975, a + p * .32));
+      c.quadraticCurveTo(...P(RE * .84, a + p * .36), ...P(rr, a + p * .66)); c.arc(0, 0, rr, a + p * .66, a + p);
+    }
+    c.closePath(); crossings(c, 4, .016, RE * .64, .0035);
+    c.fillStyle = metal(c, RE, 'steel'); c.fill('evenodd'); c.lineWidth = 1 / U; c.strokeStyle = 'rgba(15,20,25,.9)'; c.stroke();
+  });
+}
+function barrel() { // the mainspring barrel: a toothed drum with a cover
+  const R = M * 80 / 2;
+  return sprite(R + M, c => {
+    c.beginPath(); toothed(c, 80, R, M, M * 1.3, TAU / 80 * .25, .9); c.fillStyle = metal(c, R + M, 'brass'); c.fill();
+    c.lineWidth = 1.2 / U; c.strokeStyle = 'rgba(70,40,10,.85)'; c.stroke();
+    c.beginPath(); c.arc(0, 0, R - M * 2.2, 0, TAU); const g = c.createLinearGradient(-R, -R, R, R); g.addColorStop(0, '#f6dc98'); g.addColorStop(.5, '#c79a42'); g.addColorStop(1, '#8e6420'); c.fillStyle = g; c.fill();
+    c.save(); c.clip(); for (let i = 0; i < 180; i++) { const a = i / 180 * TAU; c.strokeStyle = `rgba(${i % 2 ? '255,245,215' : '80,55,15'},.05)`; c.lineWidth = .002; c.beginPath(); c.moveTo(0, 0); c.lineTo(Math.cos(a) * R, Math.sin(a) * R); c.stroke(); } c.restore();
+    c.strokeStyle = 'rgba(60,35,8,.7)'; c.lineWidth = 2 / U; c.beginPath(); c.arc(0, 0, R - M * 2.2, 0, TAU); c.stroke();
+  });
+}
+function balanceWheel() { // brass rim with timing screws, three arms
+  return sprite(RB + .014, c => {
+    c.beginPath(); c.arc(0, 0, RB, 0, TAU); c.arc(0, 0, RB * .86, 0, TAU, true);
+    for (let i = 0; i < 3; i++) { const a = i / 3 * TAU; c.moveTo(0, 0); c.save(); c.rotate(a); c.rect(-.004, 0, .008, RB * .9); c.restore(); }
+    c.fillStyle = metal(c, RB, 'brass'); c.fill('nonzero'); c.lineWidth = 1 / U; c.strokeStyle = 'rgba(70,40,10,.85)'; c.stroke();
+    for (let i = 0; i < 3; i++) { c.save(); c.rotate(i / 3 * TAU); c.fillStyle = metal(c, RB, 'brass'); c.fillRect(-.0045, 0, .009, RB * .9); c.restore(); }
+    for (let i = 0; i < 16; i++) { const a = (i + .5) / 16 * TAU, x = Math.cos(a) * (RB + .006), y = Math.sin(a) * (RB + .006);
+      c.beginPath(); c.arc(x, y, .0055, 0, TAU); c.fillStyle = i % 4 ? '#e9c46a' : '#b9c2cc'; c.fill(); c.strokeStyle = 'rgba(0,0,0,.6)'; c.stroke();
+      c.save(); c.translate(x, y); c.rotate(a); c.fillStyle = 'rgba(40,25,5,.8)'; c.fillRect(-.0045, -.0008, .009, .0016); c.restore(); }
+    c.beginPath(); c.arc(0, 0, .012, 0, TAU); c.fillStyle = metal(c, .012, 'steel'); c.fill();
+  });
+}
+function jewel(c, x, y, r) { // a ruby in a gold setting
+  c.beginPath(); c.arc(x, y, r * 1.7, 0, TAU); const g = c.createLinearGradient(x - r, y - r, x + r, y + r); g.addColorStop(0, '#fff0b8'); g.addColorStop(1, '#9a6a1c'); c.fillStyle = g; c.fill();
+  c.beginPath(); c.arc(x, y, r, 0, TAU); const j = c.createRadialGradient(x - r * .3, y - r * .3, 0, x, y, r); j.addColorStop(0, '#ff9fb4'); j.addColorStop(.5, '#d0123e'); j.addColorStop(1, '#5c0018'); c.fillStyle = j; c.fill();
+  c.beginPath(); c.arc(x, y, r * .25, 0, TAU); c.fillStyle = 'rgba(30,0,8,.8)'; c.fill();
+}
+function screw(c, x, y, r, a) {
+  c.beginPath(); c.arc(x, y, r, 0, TAU); const g = c.createLinearGradient(x - r, y - r, x + r, y + r); g.addColorStop(0, '#8fb2ff'); g.addColorStop(.5, '#2b4fa8'); g.addColorStop(1, '#0d1c45'); c.fillStyle = g; c.fill();
+  c.save(); c.translate(x, y); c.rotate(a); c.fillStyle = 'rgba(5,10,25,.85)'; c.fillRect(-r * .85, -r * .14, r * 1.7, r * .28); c.restore();
 }
 function build(w, h) {
-  W = w; Hh = h; u = h * .0062;                              // u = half a tooth's height; radius = teeth * u * .86
-  for (const g of WHEELS) { g.r = g.n * u * .86; if (g.by === undefined) { g.px = w / 2; g.py = h * .5; } else { const p = WHEELS[g.by], d = p.r + g.r; g.px = p.px + Math.cos(g.d) * d; g.py = p.py + Math.sin(g.d) * d; } g.pic = wheel(g);
-    g.sh = sheet(g.r * 2.5, g.r * 2.5, (c, s) => { c.filter = `blur(${u * 1.6}px)`; c.fillStyle = '#000'; c.beginPath(); c.arc(s / 2, s / 2, g.r, 0, TAU); c.arc(s / 2, s / 2, g.r - u * 4.5, 0, TAU, true); c.fill(); }); }
-  back = sheet(w, h, c => { // dark plate with engraved rings and screws
-    const g = c.createRadialGradient(w / 2, h * .45, 0, w / 2, h * .5, w * .62); g.addColorStop(0, '#3b2c1f'); g.addColorStop(.55, '#1d1510'); g.addColorStop(1, '#090605'); c.fillStyle = g; c.fillRect(0, 0, w, h);
-    c.strokeStyle = 'rgba(255,215,150,.045)'; c.lineWidth = Math.max(1, u * .25); for (let r = u * 6; r < w * .7; r += u * 3) { c.beginPath(); c.arc(w / 2, h / 2, r, 0, TAU); c.stroke(); }
-    for (const [x, y] of [[.04, .07], [.96, .07], [.04, .93], [.96, .93], [.5, .035], [.5, .965]]) { c.fillStyle = '#0a0705'; c.beginPath(); c.arc(w * x + 2, h * y + 3, u * 2.7, 0, TAU); c.fill(); const q = c.createLinearGradient(w * x - u * 2, h * y - u * 2, w * x + u * 2, h * y + u * 2); q.addColorStop(0, '#e6c98c'); q.addColorStop(1, '#5d4220'); c.fillStyle = q; c.beginPath(); c.arc(w * x, h * y, u * 2.4, 0, TAU); c.fill(); c.save(); c.translate(w * x, h * y); c.rotate(x * 7 + y * 3); c.fillStyle = '#2a1a0a'; c.fillRect(-u * 1.9, -u * .3, u * 3.8, u * .6); c.restore(); }
+  W = w; H = h; U = Math.min(h, w / 1.32); X0 = w / 2; Y0 = h / 2; A = plan();
+  spr = { center: wheel(96, 5), third: wheel(90, 5), fourth: wheel(80, 5), esc: escapeWheel(), barrel: barrel(), bal: balanceWheel(),
+    p12: pinion(12, M), p10: pinion(10, M), p8: pinion(8, M), hour: motionWheel(40, MB, 4), minute: motionWheel(30, MA, 4), mp10: pinion(10, MB) };
+  for (const k in spr) spr[k + 'S'] = shadowOf(spr[k]);
+  bg = sheet(w, h, c => { // the back plate: dark, with perlage (overlapping circular graining)
+    const g = c.createRadialGradient(w * .45, h * .45, 0, w / 2, h / 2, w * .7); g.addColorStop(0, '#2a2c31'); g.addColorStop(1, '#0c0d10'); c.fillStyle = g; c.fillRect(0, 0, w, h);
+    const s = U * .028; for (let y = -s, row = 0; y < h + s; y += s * .78, row++) for (let x = (row % 2) * s * .5 - s; x < w + s; x += s) {
+      const q = c.createRadialGradient(x - s * .2, y - s * .2, 0, x, y, s * .62); q.addColorStop(0, 'rgba(255,255,255,.06)'); q.addColorStop(.7, 'rgba(255,255,255,.015)'); q.addColorStop(1, 'rgba(0,0,0,.08)');
+      c.fillStyle = q; c.beginPath(); c.arc(x, y, s * .62, 0, TAU); c.fill(); }
+    c.save(); c.translate(X0, Y0); c.scale(U, U);
+    for (const [x, y] of [[-.94, -.88], [.94, -.88], [-.94, .88], [.94, .88]]) screw(c, x * w / 2 / U, y * h / 2 / U, .013, x * 3 + y);
+    c.restore();
   });
-  const D = h * .385; // the dial is an open ring, so the works stay visible
-  dial = sheet(D * 2.3, D * 2.3, (c, s) => {
-    c.translate(s / 2, s / 2); const ring = (a, b) => { c.beginPath(); c.arc(0, 0, a, 0, TAU); c.arc(0, 0, b, 0, TAU, true); };
-    c.shadowColor = 'rgba(0,0,0,.8)'; c.shadowBlur = u * 5; c.shadowOffsetY = u * 1.6; const g = c.createLinearGradient(-D, -D, D, D); g.addColorStop(0, '#fff1c4'); g.addColorStop(.4, '#b98a3e'); g.addColorStop(.6, '#7a5320'); g.addColorStop(1, '#e8c377'); c.fillStyle = g; ring(D * 1.05, D * .70); c.fill(); c.shadowColor = 'transparent';
-    c.fillStyle = '#f3e8cf'; ring(D, D * .74); c.fill(); c.strokeStyle = 'rgba(80,45,10,.5)'; c.lineWidth = u * .3; ring(D * .985, D * .925); c.stroke();
-    for (let i = 0; i < 60; i++) { c.save(); c.rotate(i / 60 * TAU); c.fillStyle = '#2a1a0c'; const b = i % 5 === 0; c.fillRect(-(b ? u * .55 : u * .2), -D * .985, b ? u * 1.1 : u * .4, D * .06); c.restore(); }
-    c.font = `600 ${D * .135}px Georgia,serif`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillStyle = '#2a1a0c';
-    ['XII', 'I', 'II', 'III', 'IIII', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI'].forEach((n, i) => { c.save(); c.rotate(i / 12 * TAU); c.translate(0, -D * .83); if (i > 3 && i < 9) c.rotate(Math.PI); c.fillText(n, 0, D * .008); c.restore(); });
+  front = sheet(w, h, c => { // everything in front that does not move: ratchet and click, jewels, balance cock, rings
+    c.translate(X0, Y0); c.scale(U, U); c.lineWidth = 1 / U;
+    // the balance cock, with Geneva stripes, over the balance
+    const bp = A.balance, foot = at(bp, .135, .62);
+    c.save(); c.shadowColor = 'rgba(0,0,0,.65)'; c.shadowBlur = U * .012; c.shadowOffsetX = U * .004; c.shadowOffsetY = U * .008;
+    const dx = foot[0] - bp[0], dy = foot[1] - bp[1], L = Math.hypot(dx, dy), nx = -dy / L, ny = dx / L;
+    c.beginPath(); c.moveTo(bp[0] + nx * .014, bp[1] + ny * .014); c.lineTo(foot[0] + nx * .022, foot[1] + ny * .022); c.arc(foot[0], foot[1], .022, Math.atan2(ny, nx), Math.atan2(-ny, -nx)); c.lineTo(bp[0] - nx * .014, bp[1] - ny * .014);
+    c.arc(bp[0], bp[1], .02, Math.atan2(-ny, -nx), Math.atan2(ny, nx), false); c.closePath();
+    c.fillStyle = metal(c, .2, 'brass'); c.fill(); c.shadowColor = 'transparent';
+    c.save(); c.clip(); c.translate(...bp); c.rotate(Math.atan2(dy, dx)); for (let i = -12; i < 30; i++) { const g = c.createLinearGradient(0, i * .012, 0, (i + 1) * .012); g.addColorStop(0, 'rgba(255,245,210,.22)'); g.addColorStop(.5, 'rgba(120,80,20,.12)'); g.addColorStop(1, 'rgba(255,245,210,.22)'); c.fillStyle = g; c.fillRect(-.05, i * .012, .4, .012); } c.restore();
+    c.strokeStyle = 'rgba(70,40,10,.8)'; c.stroke(); c.restore();
+    screw(c, foot[0], foot[1], .009, 1.2);
+    jewel(c, bp[0], bp[1], .006);
+    for (const k of ['escape', 'fourth', 'third']) jewel(c, A[k].p[0], A[k].p[1], .006);
+    jewel(c, A.minute.p[0], A.minute.p[1], .004);
+    // chapter ring around the hands, and the small seconds ring on the fourth wheel
+    const C = A.center.p; c.save(); c.shadowColor = 'rgba(0,0,0,.7)'; c.shadowBlur = U * .012; c.shadowOffsetY = U * .006;
+    c.beginPath(); c.arc(C[0], C[1], .205, 0, TAU); c.arc(C[0], C[1], .165, 0, TAU, true); const sg = c.createLinearGradient(C[0] - .2, C[1] - .2, C[0] + .2, C[1] + .2); sg.addColorStop(0, '#f4f5f6'); sg.addColorStop(.5, '#c3c8cd'); sg.addColorStop(1, '#e6e9ec'); c.fillStyle = sg; c.fill('evenodd'); c.restore();
+    c.strokeStyle = 'rgba(30,30,35,.7)'; c.lineWidth = 1.2 / U; for (const r of [.202, .168]) { c.beginPath(); c.arc(C[0], C[1], r, 0, TAU); c.stroke(); }
+    c.fillStyle = '#16181c'; for (let i = 0; i < 60; i++) { c.save(); c.translate(...C); c.rotate(i / 60 * TAU); const big = i % 5 === 0; c.fillRect(-(big ? .0014 : .0006), -.202, big ? .0028 : .0012, big ? .01 : .006); c.restore(); }
+    c.font = `500 ${.021}px Georgia,serif`; c.textAlign = 'center'; c.textBaseline = 'middle';
+    ['XII', 'I', 'II', 'III', 'IIII', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI'].forEach((t, i) => { c.save(); c.translate(...C); c.rotate(i / 12 * TAU); c.translate(0, -.181); c.fillText(t, 0, 0); c.restore(); });
+    const F = A.fourth.p; c.beginPath(); c.arc(F[0], F[1], .066, 0, TAU); c.arc(F[0], F[1], .052, 0, TAU, true); c.fillStyle = 'rgba(235,238,241,.92)'; c.fill('evenodd');
+    c.fillStyle = '#16181c'; for (let i = 0; i < 60; i++) { c.save(); c.translate(...F); c.rotate(i / 60 * TAU); const big = i % 15 === 0; c.fillRect(-.0005, -.066, .001, big ? .009 : i % 5 ? .003 : .006); c.restore(); }
+    const B = A.barrel.p, Rr = .062; // ratchet wheel with its click
+    c.save(); c.translate(...B); c.shadowColor = 'rgba(0,0,0,.6)'; c.shadowBlur = U * .01; c.shadowOffsetY = U * .005;
+    c.beginPath(); for (let i = 0; i < 40; i++) { const a = i / 40 * TAU, b = (i + 1) / 40 * TAU; i ? c.lineTo(Math.cos(a) * Rr * .9, Math.sin(a) * Rr * .9) : c.moveTo(Math.cos(a) * Rr * .9, Math.sin(a) * Rr * .9); c.lineTo(Math.cos(b - .02) * Rr, Math.sin(b - .02) * Rr); c.lineTo(Math.cos(b) * Rr * .9, Math.sin(b) * Rr * .9); }
+    c.closePath(); c.fillStyle = metal(c, Rr, 'steel'); c.fill(); c.shadowColor = 'transparent';
+    c.save(); c.clip(); for (let i = 0; i < 120; i++) { const a = i / 120 * TAU; c.strokeStyle = `rgba(${i % 2 ? '255,255,255' : '0,0,0'},.06)`; c.beginPath(); c.moveTo(0, 0); c.lineTo(Math.cos(a) * Rr, Math.sin(a) * Rr); c.stroke(); } c.restore();
+    screw(c, 0, 0, .022, .6); c.restore();
+    const ck = at(B, Rr * 1.02, -.75); c.save(); c.translate(...ck); c.rotate(-.75 + 1.9); c.beginPath(); c.moveTo(0, 0); c.lineTo(.05, -.008); c.lineTo(.055, .006); c.lineTo(.004, .01); c.closePath(); c.fillStyle = metal(c, .05, 'steel'); c.fill(); c.strokeStyle = 'rgba(0,0,0,.6)'; c.stroke(); screw(c, .045, 0, .008, 1); c.restore();
   });
 }
-function hand(c, a, len, w, col) {
-  c.save(); c.translate(W / 2, Hh / 2); c.shadowColor = 'rgba(0,0,0,.65)'; c.shadowBlur = u * 2.5; c.shadowOffsetX = u; c.shadowOffsetY = u * 1.6; c.rotate(a); c.fillStyle = col; c.beginPath();
-  if (w > u * .6) { c.moveTo(-w * .5, len * .16); c.lineTo(w * .5, len * .16); c.lineTo(w * .55, -len * .55); c.lineTo(w * 1.7, -len * .70); c.lineTo(0, -len); c.lineTo(-w * 1.7, -len * .70); c.lineTo(-w * .55, -len * .55); } else { c.rect(-w / 2, -len, w, len * 1.22); c.moveTo(w * 3, len * .22); c.arc(0, len * .22, w * 3, 0, TAU); }
-  c.fill(); c.restore();
+function put(img, p, a, shadow) {
+  const x = X0 + p[0] * U, y = Y0 + p[1] * U, ctx = put.c;
+  if (shadow) { ctx.save(); ctx.translate(x + U * .006, y + U * .012); ctx.rotate(a); ctx.drawImage(shadow, -shadow.width / 2, -shadow.height / 2); ctx.restore(); }
+  ctx.save(); ctx.translate(x, y); ctx.rotate(a % TAU); ctx.drawImage(img, -img.width / 2, -img.height / 2); ctx.restore();
 }
-sketch((c, w, h, t) => {
-  if (w !== W || h !== Hh) build(w, h);
-  const d = clock(), ms = d.getMilliseconds() / 1000, tick = Math.min(1, ms / .16), beat = tick < 1 ? tick * tick * (3 - 2 * tick) + .12 * Math.sin(tick * Math.PI) : 1; // each second is a small jerk
-  const s = d.getSeconds() - 1 + beat, m = d.getMinutes() + d.getSeconds() / 60, hr = d.getHours() % 12 + m / 60, all = Math.floor(d / 1000) - 1 + beat; // the wheels count on past 60, so nothing jumps at a full minute
-  c.drawImage(back, 0, 0);
-  WHEELS.forEach((g, i) => { const p = WHEELS[g.by]; // a tooth of one wheel stands in a gap of the next
-    g.a = p ? g.d + Math.PI - Math.PI / g.n + (g.d - p.a) * p.n / g.n : all / 60 * TAU; });
-  const light = (g) => { c.save(); c.globalCompositeOperation = 'soft-light'; const q = c.createLinearGradient(g.px - g.r, g.py - g.r, g.px + g.r, g.py + g.r); q.addColorStop(0, 'rgba(255,255,255,.55)'); q.addColorStop(1, 'rgba(0,0,0,.55)'); c.fillStyle = q; c.beginPath(); c.arc(g.px, g.py, g.r + u, 0, TAU); c.fill(); c.restore(); };
-  for (const g of WHEELS) { c.drawImage(g.sh, g.px - g.sh.width / 2 + u * 1.5, g.py - g.sh.height / 2 + u * 3); }
-  for (const g of WHEELS) { c.save(); c.translate(g.px, g.py); c.rotate(g.a % TAU); /* within one turn: the canvas rounds huge angles, and the wheels would stand still */ c.drawImage(g.pic, -g.pic.width / 2, -g.pic.height / 2); c.restore(); light(g); }
-  c.drawImage(dial, w / 2 - dial.width / 2, h / 2 - dial.height / 2);
-  const D = h * .385; hand(c, hr / 12 * TAU, D * .60, u * 2.2, '#15244a'); hand(c, m / 60 * TAU, D * .90, u * 1.7, '#15244a'); hand(c, s / 60 * TAU, D * .95, u * .5, '#c02a1c');
-  c.fillStyle = '#e6c98c'; c.beginPath(); c.arc(w / 2, h / 2, u * 2, 0, TAU); c.fill(); c.fillStyle = '#6b4a1c'; c.beginPath(); c.arc(w / 2, h / 2, u * .8, 0, TAU); c.fill();
-}, { fps: 30 });
+function light(p, r) { // light from the top left, which must not turn with the wheel
+  const c = put.c, x = X0 + p[0] * U, y = Y0 + p[1] * U, R = r * U;
+  c.save(); c.globalCompositeOperation = 'soft-light'; const g = c.createLinearGradient(x - R, y - R, x + R, y + R); g.addColorStop(0, 'rgba(255,255,255,.5)'); g.addColorStop(1, 'rgba(0,0,0,.45)'); c.fillStyle = g; c.beginPath(); c.arc(x, y, R, 0, TAU); c.fill(); c.restore();
+}
+function hand(c, p, a, len, w, tail, breguet) { // blued steel hands
+  c.save(); c.translate(X0 + p[0] * U, Y0 + p[1] * U); c.scale(U, U); c.rotate(a);
+  c.shadowColor = 'rgba(0,0,0,.6)'; c.shadowBlur = U * .006; c.shadowOffsetX = U * .003; c.shadowOffsetY = U * .006;
+  const g = c.createLinearGradient(-w, 0, w, 0); g.addColorStop(0, '#2f56c4'); g.addColorStop(.5, '#16307a'); g.addColorStop(1, '#0a1640'); c.fillStyle = g;
+  c.beginPath(); c.moveTo(-w, tail); c.lineTo(-w * .55, -len * .95); c.lineTo(0, -len); c.lineTo(w * .55, -len * .95); c.lineTo(w, tail); c.closePath(); c.fill();
+  if (breguet) { c.beginPath(); c.arc(0, -len * .72, w * 3.2, 0, TAU); c.arc(0, -len * .72, w * 2, 0, TAU, true); c.fill('evenodd'); }
+  c.beginPath(); c.arc(0, 0, w * 2.4, 0, TAU); c.fill(); c.restore();
+}
+sketch((c, w, h) => {
+  if (w !== W || h !== H) build(w, h);
+  put.c = c;
+  const d = clock(), ms = ((d.getHours() * 60 + d.getMinutes()) * 60 + d.getSeconds()) * 1000 + d.getMilliseconds();
+  const bi = Math.floor(ms / 200), f = (ms % 200) / 200, x = Math.min(1, f / .12);
+  const e = x < 1 ? x * x * (3 - 2 * x) + .1 * Math.sin(x * Math.PI) : 1;   // each tick: a quick step with a little recoil
+  const b = bi - 1 + e;
+  c.drawImage(bg, 0, 0);
+  const S = spr;
+  // from the back to the front; a driving wheel lies over the pinion it drives, so every meshing is in view
+  put(S.esc, A.escape.p, angle(A.escape, b), S.escS); put(S.p8, A.escape.p, angle(A.escape, b), S.p8S); light(A.escape.p, RE);
+  // the lever: rocks from one banking to the other at each tick; its pallet stones hold and release the escape wheel
+  const side = bi % 2 ? 1 : -1, lev = (-side + 2 * side * e) * .09, P = A.lever, E = A.escape.p, Bp = A.balance;
+  c.save(); c.translate(X0 + P[0] * U, Y0 + P[1] * U); c.scale(U, U); c.rotate(lev);
+  c.shadowColor = 'rgba(0,0,0,.6)'; c.shadowBlur = U * .006; c.shadowOffsetX = U * .004; c.shadowOffsetY = U * .008;
+  const toB = Math.atan2(Bp[1] - P[1], Bp[0] - P[0]), Lb = Math.hypot(Bp[0] - P[0], Bp[1] - P[1]) - .03;
+  const stones = [-.52, .52].map(a => [E[0] + Math.cos(a) * RE * 1.02 - P[0], E[1] + Math.sin(a) * RE * 1.02 - P[1]]);
+  c.fillStyle = metal(c, .05, 'steel'); c.beginPath();
+  for (const [sx, sy] of stones) { const L = Math.hypot(sx, sy), nx = -sy / L * .006, ny = sx / L * .006; c.moveTo(nx, ny); c.lineTo(sx + nx, sy + ny); c.lineTo(sx - nx, sy - ny); c.lineTo(-nx, -ny); }
+  const tx = Math.cos(toB), ty = Math.sin(toB), qx = -ty, qy = tx;
+  c.moveTo(qx * .006, qy * .006); c.lineTo(tx * Lb + qx * .0035, ty * Lb + qy * .0035); c.lineTo(tx * Lb - qx * .0035, ty * Lb - qy * .0035); c.lineTo(-qx * .006, -qy * .006); c.fill();
+  for (const s of [1, -1]) { c.beginPath(); c.arc(tx * (Lb + .006) + qx * .006 * s, ty * (Lb + .006) + qy * .006 * s, .0035, 0, TAU); c.fill(); } // the fork's horns
+  c.shadowColor = 'transparent';
+  for (const [sx, sy] of stones) { c.save(); c.translate(sx, sy); c.rotate(Math.atan2(sy + P[1] - E[1], sx + P[0] - E[0])); c.fillStyle = '#c8103a'; c.fillRect(-.007, -.0035, .012, .007); c.fillStyle = 'rgba(255,170,190,.6)'; c.fillRect(-.007, -.0035, .012, .002); c.restore(); }
+  c.beginPath(); c.arc(0, 0, .009, 0, TAU); c.fillStyle = metal(c, .01, 'steel'); c.fill(); jewel(c, 0, 0, .004); c.restore();
+  // the balance swings ±240°, passing the middle at each tick; the hairspring winds and unwinds with it
+  const th = 4.2 * Math.sin(Math.PI * ms / 200);
+  put(S.bal, Bp, th, S.balS); light(Bp, RB + .01);
+  c.save(); c.translate(X0 + Bp[0] * U, Y0 + Bp[1] * U); c.scale(U, U);
+  c.beginPath(); for (let i = 0; i <= 360; i++) { const t = i / 360, a = t * 9 * TAU + th * (1 - t) * .9, r = .012 + t * .05; i ? c.lineTo(Math.cos(a) * r, Math.sin(a) * r) : c.moveTo(Math.cos(a) * r, Math.sin(a) * r); }
+  c.strokeStyle = 'rgba(150,175,225,.9)'; c.lineWidth = 1.4 / U; c.stroke();
+  const pin = th + Math.atan2(P[1] - Bp[1], P[0] - Bp[0]); c.beginPath(); c.arc(0, 0, .02, 0, TAU); c.fillStyle = metal(c, .02, 'steel'); c.fill();
+  c.beginPath(); c.arc(Math.cos(pin) * .016, Math.sin(pin) * .016, .003, 0, TAU); c.fillStyle = '#c8103a'; c.fill(); c.restore();
+  put(S.fourth, A.fourth.p, angle(A.fourth, b), S.fourthS); put(S.p12, A.fourth.p, angle(A.fourth, b)); light(A.fourth.p, M * 40 + M);
+  put(S.third, A.third.p, angle(A.third, b), S.thirdS); put(S.p12, A.third.p, angle(A.third, b)); light(A.third.p, M * 45 + M);
+  put(S.center, A.center.p, angle(A.center, b), S.centerS); light(A.center.p, M * 48 + M);
+  put(S.hour, A.hour.p, angle(A.hour, b), S.hourS);
+  put(S.p10, A.center.p, angle(A.center, b), S.p10S);
+  put(S.minute, A.minute.p, angle(A.minute, b), S.minuteS); put(S.mp10, A.minute.p, angle(A.minute, b), S.mp10S); light(A.minute.p, MA * 15 + MA);
+  put(S.barrel, A.barrel.p, angle(A.barrel, b), S.barrelS); light(A.barrel.p, M * 40 + M);
+  c.drawImage(front, 0, 0);
+  // the hands: hour on the hour wheel, minute on the centre wheel, seconds on the fourth wheel
+  hand(c, A.center.p, (b % 216000) / 216000 * TAU, .125, .005, .025, true);
+  hand(c, A.center.p, (b % 18000) / 18000 * TAU, .19, .0038, .03, true);
+  hand(c, A.fourth.p, (b % 300) / 300 * TAU, .058, .0018, .012, false);
+}, { fps: 60 });
 </script></body>

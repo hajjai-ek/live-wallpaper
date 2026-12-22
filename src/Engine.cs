@@ -6,8 +6,6 @@ namespace LiveWallpaper;
 /// <summary>Owns the wallpaper windows, the tray icon, and the decision of when to pause.</summary>
 class Engine
 {
-    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run", RunName = "LiveWallpaper";
-
     public Settings Settings { get; } = Library.LoadSettings();
     public List<Wallpaper> BuiltIn { get; } = Library.LoadBuiltIn();
     public IEnumerable<Wallpaper> All => BuiltIn.Concat(Settings.Mine);
@@ -25,7 +23,7 @@ class Engine
     readonly RegisteredWaitHandle showWait, quitWait;
     readonly SynchronizationContext ui;
     PickerForm? picker;
-    bool rebuilding, rebuildAgain, locked, exiting;
+    bool rebuilding, rebuildAgain, locked, exiting, autoStartChecked;
     Point lastPoint;
     bool lastDown, lastInside, mouseWasOn;
 
@@ -89,22 +87,22 @@ class Engine
                 rebuildAgain = false;
                 foreach (var w in windows) w.Dispose();
                 windows.Clear();
-                foreach (var screen in Screen.AllScreens)
+                // All screens start at the same time.
+                var wins = Screen.AllScreens.Select(s => { var w = new WallpaperWindow(s); w.ShowWallpaper(Current); w.Apply(Settings, false); return w; }).ToList();
+                bool[] ok = await Task.WhenAll(wins.Select(async w =>
                 {
-                    var win = new WallpaperWindow(screen);
-                    win.ShowWallpaper(Current);
-                    win.Apply(Settings, false);
-                    bool ok = false;
-                    try { ok = await win.StartAsync(Env); }
-                    catch (Exception e) when (!exiting) { Log.Write(e); }
-                    if (exiting) return;
-                    if (ok) windows.Add(win);
-                    else { win.Dispose(); await Task.Delay(1000); rebuildAgain = true; break; }
-                }
+                    try { return await w.StartAsync(Env); }
+                    catch (Exception e) when (!exiting) { Log.Write(e); return false; }
+                }));
+                if (exiting) { foreach (var w in wins) w.Dispose(); return; }
+                for (int i = 0; i < wins.Count; i++) if (ok[i]) windows.Add(wins[i]); else wins[i].Dispose();
+                // Right after sign-in the desktop may not be there yet: look again soon.
+                if (ok.Contains(false)) { await Task.Delay(300); rebuildAgain = true; }
             } while (rebuildAgain && !exiting);
         }
         finally { rebuilding = false; }
         Watch();
+        if (!autoStartChecked) { autoStartChecked = true; UpgradeAutoStart(); }
     }
 
     /// <summary>Twice a second: recover lost windows and pause on screens nobody can see.</summary>
@@ -226,17 +224,24 @@ class Engine
         Changed?.Invoke();
     }
 
+    bool? autoStart; // asking Task Scheduler takes a moment, so the answer is kept
     public bool AutoStart
     {
-        get { using var k = Registry.CurrentUser.OpenSubKey(RunKey); return k?.GetValue(RunName) is not null; }
+        get => autoStart ??= StartWithWindows.Target() is not null;
         set
         {
-            using var k = Registry.CurrentUser.CreateSubKey(RunKey);
-            if (value) k.SetValue(RunName, $"\"{Environment.ProcessPath}\" --tray");
-            else k.DeleteValue(RunName, false);
+            if (value) StartWithWindows.Enable(); else StartWithWindows.Disable();
+            autoStart = StartWithWindows.Target() is not null;
             Changed?.Invoke();
         }
     }
+
+    /// <summary>After start-up, off the UI thread: moves an old Run-key entry for this copy to the faster task.</summary>
+    void UpgradeAutoStart() => Task.Run(() =>
+    {
+        try { StartWithWindows.Upgrade(); bool on = StartWithWindows.Target() is not null; ui.Post(_ => { autoStart = on; Changed?.Invoke(); }, null); }
+        catch (Exception e) { Log.Write(e); }
+    });
 
     public void ShowPicker()
     {

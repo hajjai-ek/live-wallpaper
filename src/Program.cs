@@ -17,16 +17,21 @@ static class Program
             return;
         }
 
+        if (args.Contains("--remove-autostart")) { StartWithWindows.RemoveThisCopy(); return; } // used by Uninstall.cmd
+        if (args is ["--autostart", "on"]) { StartWithWindows.Enable(); return; }
+        if (args is ["--autostart", "off"]) { StartWithWindows.Disable(); return; }
+
         using var show = new EventWaitHandle(false, EventResetMode.AutoReset, "LiveWallpaper.Show", out bool first);
         using var quit = new EventWaitHandle(false, EventResetMode.AutoReset, "LiveWallpaper.Quit");
         if (args.Contains("--exit")) { if (!first) quit.Set(); return; }
-        if (!first) { show.Set(); return; } // already running: just open its picker
+        if (!first) { if (!args.Contains("--tray")) show.Set(); return; } // already running: just open its picker
 
         Application.ThreadException += (_, e) => Log.Write(e.Exception);
         Engine? engine = null;
         Run(async () =>
         {
-            try { engine = new Engine(await WebHost.CreateAsync(), show, quit, args.Contains("--tray")); }
+            Timing.Mark("message loop running");
+            try { var env = await WebHost.CreateAsync(); Timing.Mark("browser engine ready"); engine = new Engine(env, show, quit, args.Contains("--tray")); }
             catch (WebView2RuntimeNotFoundException)
             {
                 MessageBox.Show("Live Wallpaper needs the Microsoft Edge WebView2 Runtime, which is missing on this PC.",

@@ -13,7 +13,7 @@ static class DesktopLayer
     const uint SWP_NOSIZE = 1, SWP_NOMOVE = 2, SWP_NOACTIVATE = 0x10, SWP_FRAMECHANGED = 0x20;
 
     /// <summary>Moves the window into the layer between the static wallpaper and the icons.</summary>
-    public static bool Attach(IntPtr hwnd, Rectangle screen)
+    public static bool Attach(IntPtr hwnd, Rectangle screen, byte opacity = 255)
     {
         IntPtr progman = FindWindow("Progman", null);
         if (progman == IntPtr.Zero) return false;
@@ -44,7 +44,7 @@ static class DesktopLayer
         {
             // Windows 11 24H2+: everything is a child of Progman and must be a layered window to be composed.
             SetWindowLongPtr(hwnd, GWL_EXSTYLE, (nint)(GetWindowLongPtr(hwnd, GWL_EXSTYLE) | WS_EX_LAYERED));
-            SetLayeredWindowAttributes(hwnd, 0, 255, 2);
+            SetLayeredWindowAttributes(hwnd, 0, opacity, 2);
         }
         SetParent(hwnd, parent);
         if (GetParent(hwnd) != parent) return false;
@@ -61,6 +61,11 @@ static class DesktopLayer
         }
         return true;
     }
+
+    /// <summary>How see-through the window is (0 to 255); only layered windows (Windows 11 24H2 and later) can fade.
+    /// Returns false where it cannot.</summary>
+    public static bool SetOpacity(IntPtr hwnd, byte opacity) =>
+        (GetWindowLongPtr(hwnd, GWL_EXSTYLE) & WS_EX_LAYERED) != 0 && SetLayeredWindowAttributes(hwnd, 0, opacity, 2);
 
     /// <summary>Asks Windows to repaint the normal wallpaper after ours is gone.</summary>
     public static void RestoreStaticWallpaper() => SystemParametersInfo(20, 0, null, 0);
